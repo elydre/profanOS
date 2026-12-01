@@ -21,7 +21,7 @@ def findfunc(addr):
 
     addr = int(addr, 16)
     old_name = None
-    with open("out/make/kernel.map") as f:
+    with open("out/make/ldkernel.map") as f:
         for line in f:
             l = line.split()
             if len(l) != 2 or l[0][0] != '0' or l[0][1] != 'x':

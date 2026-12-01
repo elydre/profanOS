@@ -182,13 +182,40 @@ uint32_t sys_get_kernel_time(void) {
     return g_in_kernel_total + (TIMER_TICKS - g_last_entry);
 }
 
+/****************************
+ *                         *
+ *  log message functions  *
+ *                         *
+****************************/
+
+uint32_t g_log_sid = SID_NULL;
+
+int sys_log(char *msg, ...) {
+    char buffer[256];
+
+    if (!kfu_is_file(g_log_sid))
+        return 1;
+
+    va_list args;
+    va_start(args, msg);
+
+    uint32_t len = kprintf_va2buf(buffer, msg, args);
+
+    va_end(args);
+
+    uint32_t old_size = fs_cnt_get_size(g_log_sid);
+
+    if (fs_cnt_set_size(g_log_sid, old_size + len))
+        return 1;
+
+    return fs_cnt_write(g_log_sid, buffer, old_size, len);
+}
+
 /********************************
  *                             *
  *  error reporting functions  *
  *                             *
 ********************************/
-
-char sys_safe_buffer[256];
 
 int sys_default_reporter(char *msg) {
     kprint(msg);
@@ -231,34 +258,36 @@ void sys_report(char *msg) {
 
 void sys_warning(char *msg, ...) {
     RECURSIVE_COUNT++;
+    char buffer[256];
 
     va_list args;
     va_start(args, msg);
 
-    str_cpy(sys_safe_buffer, "\e[33mWARNING: \e[93m");
-    kprintf_va2buf(sys_safe_buffer + 19, msg, args);
-    str_cat(sys_safe_buffer, "\e[0m\n");
+    str_cpy(buffer, "\e[33mWARNING: \e[93m");
+    kprintf_va2buf(buffer + 19, msg, args);
+    str_cat(buffer, "\e[0m\n");
 
     va_end(args);
-    sys_report(sys_safe_buffer);
+    sys_report(buffer);
 
     RECURSIVE_COUNT--;
 }
 
 void sys_error(char *msg, ...) {
     RECURSIVE_COUNT++;
+    char buffer[256];
 
     int current_pid = process_get_pid();
 
     va_list args;
     va_start(args, msg);
 
-    str_cpy(sys_safe_buffer, "\e[31mERROR: \e[91m");
-    kprintf_va2buf(sys_safe_buffer + 17, msg, args);
-    str_cat(sys_safe_buffer, "\e[0m\n");
+    str_cpy(buffer, "\e[31mERROR: \e[91m");
+    kprintf_va2buf(buffer + 17, msg, args);
+    str_cat(buffer, "\e[0m\n");
 
     va_end(args);
-    sys_report(sys_safe_buffer);
+    sys_report(buffer);
 
     RECURSIVE_COUNT--;
 
@@ -368,9 +397,6 @@ static int init_fpu(void) {
 }
 
 static int write_kernel_version(void) {
-    if (IS_SID_NULL(kfu_dir_create(0, "/sys", "kernel")))
-        return 1;
-
     uint32_t sid = kfu_file_create("/sys/kernel", "version.txt");
 
     if (IS_SID_NULL(sid))
@@ -391,6 +417,16 @@ static int write_kernel_version(void) {
 int sys_init(void) {
     // setup floating point unit
     init_fpu();
+
+    // create /sys/kernel directory
+    if (IS_SID_NULL(kfu_dir_create(0, "/sys", "kernel")))
+        return 1;
+
+    // create the kernel log file
+    g_log_sid = kfu_file_create("/sys/kernel", "logs.txt");
+
+    if (IS_SID_NULL(g_log_sid))
+        return 1;
 
     // write the kernel version in the filesystem
     write_kernel_version();

@@ -15,9 +15,7 @@
 #include <cpu/timer.h>
 #include <cpu/isr.h>
 #include <minilib.h>
-
-#include <modules/filesys.h>
-#include <fcntl.h> // O_ flags
+#include <system.h>
 
 /* Registers */
 #define RTL8169_REG_IDR0            0x00
@@ -166,21 +164,8 @@ typedef struct rtl8169 {
 } rtl8169_t;
 
 rtl8169_t *G_NIC = NULL;
-int g_log_fd;
 
-static void logf(const char *fmt, ...) {
-    if (g_log_fd < 0) {
-        return;
-    }
-
-    char buffer[512];
-    va_list args;
-    va_start(args, fmt);
-    kprintf_va2buf(buffer, fmt, args);
-    va_end(args);
-
-    fm_write(g_log_fd, buffer, str_len(buffer));
-}
+#define logf(...) sys_log("[RTL8168] " __VA_ARGS__)
 
 void outportb(unsigned short port, unsigned char data) {
     __asm__ __volatile__("outb %b[Data], %w[Port]" :: [Port] "Nd" (port), [Data] "a" (data));
@@ -457,24 +442,18 @@ pci_findme_t this_eth_ids[] = {
 };
 
 int __init(void) {
-    g_log_fd = 2;
-
     pci_device_t *device = pci_find_array(this_eth_ids, sizeof(this_eth_ids) / sizeof(pci_findme_t));
 
     if (device == NULL)
         return 2;
-
-    g_log_fd = fm_open("/sys/kernel/rtl8168.log", O_WRONLY | O_CREAT | O_TRUNC);
-
-    if (g_log_fd < 0)
-        return 1;
 
     if (sizeof(rtl8169_desc_t) != 16) {
         logf("[ERR] rtl8169_desc_t is not 16 bytes, cannot continue\n");
         return 1;
     }
 
-    logf("[DEBUG] A Initializing a RTL8169 NIC (bus %d slot %d func %d)\n", device->bus, device->slot, device->function);
+    logf("[DEBUG] A Initializing a RTL8169 NIC (bus %d slot %d func %d)\n",
+            device->bus, device->slot, device->function);
 
     // Get BAR
     uint32_t bar = device->bar[0];

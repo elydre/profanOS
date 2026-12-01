@@ -67,7 +67,7 @@ ZLIB_FLAGS = f"{CFLAGS} -Wno-unused -Werror -fPIC"
 STT_FLAGS  = f"{CFLAGS} -Wno-unused -Werror -fPIC"
 MOD_FLAGS  = f"{CFLAGS} -Wno-unused -Werror -fPIC -I include/kernel -D_KERNEL_MODULE"
 
-KERN_LINK  = f"-m elf_i386 -T {TOOLS_DIR}/link_kernel.ld -Map {OUT_DIR}/make/kernel.map"
+KERN_LINK  = f"-m elf_i386 -T {TOOLS_DIR}/link_kernel.ld -Map {OUT_DIR}/make/ldkernel.map"
 LD_FLAGS   = "-m elf_i386 -nostdlib"
 
 QEMU_SPL   = "qemu-system-i386"
@@ -691,7 +691,7 @@ def gen_disk(force=True, with_src=False):
 
     print_info_line("copy sys/ directory")
     print_and_exec(f"gcc -c {TOOLS_DIR}/entry_elf.c -o {OUT_DIR}/disk/sys/zentry.o {ZAPP_FLAGS}")
-    print_and_exec(f"cp {OUT_DIR}/make/kernel.map {OUT_DIR}/disk/sys/ 2> /dev/null || true")
+    print_and_exec(f"cp {OUT_DIR}/make/ldkernel.map {OUT_DIR}/disk/sys/ 2> /dev/null || true")
 
     for dir_name in ZHEADERS:
         if not (os.path.exists(dir_name) or with_src):
