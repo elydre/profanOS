@@ -72,6 +72,8 @@ uint32_t dhcp_server_ip = 0;
 eth_info_t g_info;
 uint32_t g_eth_id;
 
+uint32_t g_timeout = 2000;
+
 /***************************************
  *                                    *
  *              REQUEST               *
@@ -437,30 +439,32 @@ int receive_offer(uint8_t *mac) {
 ***************************************/
 
 int retrieve_ip(uint8_t *mac) {
+    uint32_t now;
+
     srand(syscall_timer_get_ms());
 
     send_dhcp_discover(mac);
+    now = syscall_timer_get_ms();
 
-    uint32_t now = syscall_timer_get_ms();
-    int fail = 1;
-    while (syscall_timer_get_ms() - now < 2000) {
-        fail = receive_offer(mac);
-        if (fail == 0)
-            break;
+    while (receive_offer(mac)) {
+        if (g_timeout && syscall_timer_get_ms() - now > g_timeout) {
+            fprintf(stderr, "ip-get: error: no ip offer received before timeout\n");
+            return 1;
+        }
         usleep(10000);
     }
-    if (fail)
-        return 1;
+
     send_dhcp_request(mac);
     now = syscall_timer_get_ms();
-    fail = 1;
-    while (syscall_timer_get_ms() - now < 2000) {
-        fail = receive_ack(mac);
-        if (fail == 0)
-            break;
+    while (receive_ack(mac)) {
+        if (g_timeout && syscall_timer_get_ms() - now > g_timeout) {
+            fprintf(stderr, "ip-get: error: no acknowledgment received before timeout\n");
+            return 1;
+        }
         usleep(10000);
     }
-    return fail;
+
+    return 0;
 }
 
 void print_ip(uint32_t ip) {
@@ -474,9 +478,17 @@ int main(int argc, char **argv) {
 
     carp_register('f', CARP_STANDARD, "force getting a new IP address");
     carp_register('q', CARP_STANDARD, "quiet mode, don't print the IP address");
+    carp_register('t', CARP_NEXT_INT, "timeout in ms (defaut=2000, 0=never)");
 
     if (carp_parse(argc, argv))
         return 1;
+
+    if (carp_isset('t')) {
+        if (carp_get_int('t') < 0)
+            g_timeout = 0;
+        else
+            g_timeout = (uint32_t) carp_get_int('t');
+    }
 
     int quiet = carp_isset('q');
 
