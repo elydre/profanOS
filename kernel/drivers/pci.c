@@ -110,7 +110,7 @@ static void pci_get_class(pci_device_t *pci) {
 
 int pci_init(void) {
     for (int i = 0; i < 256; i++) {
-        for (int k = 0; k < 16; k++) {
+        for (int k = 0; k < 32; k++) {
             for (int l = 0; l < 8; l++) {
                 pci_device_t pci = {0};
                 pci.bus = i;
