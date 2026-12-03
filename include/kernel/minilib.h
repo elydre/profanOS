@@ -47,8 +47,8 @@ void *realloc(void *ptr, uint32_t size);
 void *calloc(uint32_t size);
 
 // io format functions
-void kprintf_va2buf(char *char_buffer, const char *fmt, va_list args);
-void kprintf_buf(char *char_buffer, const char *fmt, ...);
+uint32_t kprintf_va2buf(char *char_buffer, const char *fmt, va_list args);
+uint32_t kprintf_buf(char *char_buffer, const char *fmt, ...);
 
 void status_print(int (*func)(), const char *msg);
 void kinput(char *buffer, int size);

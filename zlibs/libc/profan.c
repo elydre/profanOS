@@ -120,6 +120,8 @@ int profan_syscall(uint32_t id, ...) {
     uint32_t a4 = va_arg(args, uint32_t);
     uint32_t a5 = va_arg(args, uint32_t);
 
+    va_end(args);
+
     asm volatile(
         "int $0x80"
         : "=a" (a)
