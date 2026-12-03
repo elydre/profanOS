@@ -459,20 +459,16 @@ int retrieve_ip(uint8_t *mac) {
     now = syscall_timer_get_ms();
 
     while (receive_offer(mac)) {
-        if (g_timeout && syscall_timer_get_ms() - now > g_timeout) {
-            fprintf(stderr, "ip-get: error: no ip offer received before timeout\n");
+        if (g_timeout && syscall_timer_get_ms() - now > g_timeout)
             return 1;
-        }
         usleep(10000);
     }
 
     send_dhcp_request(mac);
     now = syscall_timer_get_ms();
     while (receive_ack(mac)) {
-        if (g_timeout && syscall_timer_get_ms() - now > g_timeout) {
-            fprintf(stderr, "ip-get: error: no acknowledgment received before timeout\n");
-            return 1;
-        }
+        if (g_timeout && syscall_timer_get_ms() - now > g_timeout)
+            return 2;
         usleep(10000);
     }
 
@@ -531,7 +527,10 @@ int main(int argc, char **argv) {
         modeth_set_info(g_eth_id, &g_info);
         print_ip(offered_ip);
     } else if (!quiet) {
-        fprintf(stderr, "ip-get: error: failed to retrieve IP address\n");
+        if (res == 1)
+            fprintf(stderr, "ip-get: error: no ip offer received before timeout\n");
+        else
+            fprintf(stderr, "ip-get: error: no acknowledgment received before timeout\n");
     }
 
     modeth_end(g_eth_id);
