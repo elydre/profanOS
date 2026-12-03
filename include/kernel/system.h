@@ -14,7 +14,7 @@
 
 // build settings
 
-#define KERNEL_VERSION  "1.3.4"
+#define KERNEL_VERSION  "1.3.5"
 #define KERNEL_EDITING  "generic"
 
 #define PROCESS_MAX     200         // max process count
