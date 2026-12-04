@@ -20,157 +20,390 @@
 #include <system.h>
 #include <ktype.h>
 
-int8_t mouse_byte[3];
+#define MOUSE_FLAG_L_BUTTON 0x1
+#define MOUSE_FLAG_R_BUTTON 0x2
+#define MOUSE_FLAG_M_BUTTON 0x4
 
-uint8_t mouse_cycle = 0;
-int was_installed = 0;
-int is_bad = 0;
+typedef struct {
+	uint8_t flags;
+    int xpos;
+    int ypos;
+    int zpos;
+} mouse_state_t;
 
-int mouse_x;
-int mouse_y;
+enum
+{
+	COMMAND_NONE = 0,
+	COMMAND_RESET,
+	COMMAND_SETDEFAULT,
+	COMMAND_SETREPORT,
+	COMMAND_GETDEVID,
+	COMMAND_READDATA,
+	COMMAND_SETSAMPRATE, COMMAND_SETSAMPRATE1,
+	COMMAND_SETRESOLUTION, COMMAND_SETRESOLUTION1
+};
 
-/*******************************
- * buttons[0] = left button   *
- * buttons[1] = right button  *
- * buttons[2] = middle button *
-*******************************/
+uint8_t g_commandRunning, g_resetStages, g_mouseDeviceID = 0, g_mouseCycle;
+int g_mouseAvailable = 0, g_mouseInitted = 0, g_ps2MouseAvail = 0;
 
-uint8_t buttons[3];
+mouse_state_t g_currentPacket;
+int g_discardPacket;
 
-int __init(void);
-
-static void mouse_reset(void) {
-    mouse_x = 0;
-    mouse_y = 0;
-    buttons[0] = 0;
-    buttons[1] = 0;
-    buttons[2] = 0;
+int IsMouseAvailable() {
+	return g_mouseAvailable && g_mouseInitted;
 }
 
-static void mouse_handler(registers_t *a_r) {
-    UNUSED(a_r);
-
-    switch(mouse_cycle) {
-        case 0:
-            mouse_byte[0] = port_read8(0x60);
-            mouse_cycle++;
-            break;
-        case 1:
-            mouse_byte[1] = port_read8(0x60);
-            mouse_cycle++;
-            break;
-        case 2:
-            mouse_byte[2] = port_read8(0x60);
-
-            // if those are set, it's a bad packet
-            if ((mouse_byte[0] & 0x80) || (mouse_byte[0] & 0x40)) {
-                mouse_cycle = 0;
-                break;
-            }
-
-            if (!(mouse_byte[0] & 0x8)) {
-                mouse_cycle = 0;
-                is_bad = 1;
-                was_installed = 0;
-                // TODO : save the old mouse position so we can restore it
-                __init();
-                mouse_reset();
-                break;
-            }
-
-            // now we add the coordinates (and take care of the sign)
-            if (mouse_byte[0] & 0x10)
-                mouse_x += mouse_byte[1];
-            else
-                mouse_x += mouse_byte[1];
-
-            if (mouse_byte[0] & 0x20)
-                mouse_y -= mouse_byte[2];
-            else
-                mouse_y -= mouse_byte[2];
-
-            // we check if the mouse is out of the screen
-            if (mouse_x < 0)
-                mouse_x = 0;
-
-            if (mouse_y < 0)
-                mouse_y = 0;
-
-            if (mouse_x > (int) vesa_get_width())
-                mouse_x = vesa_get_width();
-
-            if (mouse_y > (int) vesa_get_height())
-                mouse_y = vesa_get_height();
-
-            mouse_cycle = 0;
-            buttons[0] = (mouse_byte[0] & 0x1) == 0x1;
-            buttons[1] = (mouse_byte[0] & 0x2) == 0x2;
-            buttons[2] = (mouse_byte[0] & 0x4) == 0x4;
-
-            is_bad = 0;
-            break;
-    }
+//mouse comms//
+void MouseWait(uint8_t type)
+{
+	if (!g_mouseAvailable) return;
+	uint32_t _timeout = 1000000;
+	
+	if (type == 0)
+	{
+		while (_timeout--)
+		{
+			if (port_read8 (0x64) & 1) return;
+			asm ("pause");
+		}
+	}
+	else
+	{
+		while (_timeout--)
+		{
+			if (!(port_read8 (0x64) & 2)) return;
+			asm ("pause");
+		}
+	}
+	g_mouseAvailable = 0;
+	kprintf("PS/2 mouse took too long to respond, guessed it's not available.\n");
 }
 
-static void mouse_write(uint8_t a_write) {
-    port_write8(0x64, 0xD4);
-    port_write8(0x60, a_write);
+void MouseWrite (uint8_t write)
+{
+	if (!g_mouseAvailable) return;
+	MouseWait (1);
+	port_write8 (0x64, 0xD4);
+	MouseWait (1);
+	port_write8 (0x60, write);
 }
 
-static uint8_t mouse_read(void) {
-    return port_read8(0x60);
+uint8_t MouseRead()
+{
+	if (!g_mouseAvailable)
+		return 0xFF;
+	MouseWait (0);
+	return port_read8 (0x60);
 }
 
-int __init(void) {
-    return 2; // TODO: rewrite this driver
+static const int g_sampleRateValues[] = {10,20,40,60,80,100,200};
+int g_mouseSpeedMultiplier = 2, g_mouseSampRate = 6;
 
-    was_installed = 1;
+int GetMouseSpeedMultiplier()
+{
+	return g_mouseSpeedMultiplier;
+}
 
-    uint8_t status;
+#define ARRAY_COUNT(arr) (sizeof(arr) / sizeof((arr)[0]))
 
-    // enable the auxiliary mouse device
-    port_write8(0x64, 0xA8);
+int GetMouseSampRateMax()
+{
+	return ARRAY_COUNT(g_sampleRateValues);
+}
 
-    // enable the interrupts
-    port_write8(0x64, 0x20);
-    status = (port_read8(0x60) | 2);
-    port_write8(0x64, 0x60);
-    port_write8(0x60, status);
+void SetMouseSpeedMultiplier(int spd)
+{
+	spd &= 0b11;
+	g_mouseSpeedMultiplier = spd;
+	
+	if (g_ps2MouseAvail)
+	{
+		g_commandRunning = COMMAND_SETRESOLUTION;
+		MouseWrite(0xE8);
+	}
+}
+void SetMouseSampleRate(int spd)
+{
+	if (spd < 0) spd = 0;
+	if (spd >= GetMouseSampRateMax()) spd = ARRAY_COUNT(g_sampleRateValues);
+	g_mouseSampRate = spd;
+	
+	//send Set Sample Rate command
+	if (g_ps2MouseAvail)
+	{
+		g_commandRunning = COMMAND_SETSAMPRATE;
+		MouseWrite(0xF3);
+	}
+}
 
-    // tell the mouse to use default settings
-    mouse_write(0xF6);
-    mouse_read();  // acknowledge
 
-    // enable the mouse
-    mouse_write(0xF4);
-    mouse_read();  // acknowledge
+void MouseInterruptHandler()
+{
+	uint8_t b = MouseRead();
+	if (g_commandRunning)
+	{
+		switch (g_commandRunning)
+		{
+			case COMMAND_RESET: {
+				if (b == 0xFA)
+				{
+					//we are on good terms, return.
+					if (g_resetStages <= 3)
+					{
+						g_resetStages++;
+						return;
+					}
+				}
+				else if (b == 0xAA && g_resetStages <= 1)
+				{
+					g_resetStages = 2;
+					return;
+				}
+				else if (g_resetStages == 2)
+				{
+					g_resetStages = 3;
+					
+					//this is the mouse ID
+					g_mouseDeviceID = b;
+					return;
+				}
+				else if (g_resetStages == 3)
+				{
+					//extra data that we do not care about
+					g_resetStages = 4;
+					g_commandRunning = COMMAND_NONE;
+				}
+				break;
+			}
+			case COMMAND_SETDEFAULT: {
+				//NanoShell V2 ignores this. Why?
+				g_commandRunning = COMMAND_NONE;
+				break;
+			}
+			case COMMAND_SETREPORT: {
+				//NanoShell V2 ignores this. Why?
+				g_commandRunning = COMMAND_NONE;
+				break;
+			}
+			case COMMAND_SETSAMPRATE: {
+				if (b == 0xFA)
+				{
+					//acknowledged.
+					g_commandRunning = COMMAND_SETSAMPRATE1;
+					MouseWrite (g_sampleRateValues[g_mouseSampRate]);
+				}
+				else
+					g_commandRunning = COMMAND_NONE;
+				break;
+			}
+			case COMMAND_SETRESOLUTION: {
+				if (b == 0xFA)
+				{
+					//acknowledged.
+					g_commandRunning = COMMAND_SETRESOLUTION1;
+					MouseWrite (g_mouseSpeedMultiplier);
+				}
+				else
+					g_commandRunning = COMMAND_NONE;
+				break;
+			}
+			case COMMAND_SETSAMPRATE1:
+			case COMMAND_SETRESOLUTION1:
+			{
+				g_commandRunning = COMMAND_NONE;
+				break;
+			}
+			case COMMAND_GETDEVID: {
+				//! What if the mouse ID was indeed 0xfa? Probably never the case
+				if (b != 0xFA)
+					g_mouseDeviceID = b; 
+				
+				g_commandRunning = COMMAND_NONE;
+				break;
+			}
+		}
+	}
+	else
+	{
+		switch (g_mouseCycle)
+		{
+			case 0:
+				g_currentPacket.flags = b;
+				g_mouseCycle++;
+				g_discardPacket = 0;
+				
+				if (g_currentPacket.flags & (1 << 6) || g_currentPacket.flags & (1 << 7))
+					g_discardPacket = 1;
+				
+				if (!(g_currentPacket.flags & (1 << 3)))
+				{
+					// WAIT UNTIL WE GET A 0x8, THEN PROCEED!!!!!!
+					// This is a hack, and should not be kept.
+					g_mouseCycle = 0;
+				}
+				break;
+			case 1:
+				g_currentPacket.xpos += (char) b;
+                if (g_currentPacket.xpos < 0)
+                    g_currentPacket.xpos = 0;
+				g_mouseCycle++;
+				break;
+			case 2:
+				g_currentPacket.ypos -= (char) b;
+                if (g_currentPacket.ypos < 0)
+                    g_currentPacket.ypos = 0;
+				if (g_mouseDeviceID == 0)
+				{
+					//some mice do not send scroll data too
+					g_mouseCycle = 0;
+					g_commandRunning = COMMAND_NONE;
+					if (g_discardPacket)
+					{
+						g_discardPacket = 0;
+						return;
+					}
+					// OnUpdateMouse (g_currentPacket.flags, g_currentPacket.xMov, g_currentPacket.yMov, 0);
+				}
+				else g_mouseCycle++;
+				break;
+			case 3:
+                g_currentPacket.zpos += b;
+                if (g_currentPacket.zpos < 0)
+                    g_currentPacket.zpos = 0;
+				g_mouseCycle = 0;
+				g_commandRunning = COMMAND_NONE;
+				if (g_discardPacket)
+				{
+					g_discardPacket = 0;
+					return;
+				}
+				// OnUpdateMouse (g_currentPacket.flags, g_currentPacket.xMov, g_currentPacket.yMov, g_currentPacket.zMov);
+				break;
+		}
+	}
+}
 
-    // setup the mouse handler
-    interrupt_register_handler(IRQ12, mouse_handler);
+#include <kernel/process.h>
 
-    mouse_reset();
+#define s() process_sleep(process_get_pid(), 1)
+
+int __init()
+{
+	g_mouseAvailable = 1;
+
+    mem_set(&g_currentPacket, 0, sizeof(g_currentPacket));
+	
+	kprintf("Initializing PS/2 mouse driver... (If on real hardware, the OS may stop at this point)");
+	//return;//don't have it for now
+	
+	interrupt_register_handler(IRQ12, MouseInterruptHandler);
+	
+	uint8_t _status;
+	
+	// Enable the auxiliary mouse device
+	MouseWait (1);
+	if (!g_mouseAvailable) return 2;
+	port_write8 (0x64, 0xA8);
+	
+	// Enable the interrupts
+	MouseWait (1);
+	if (!g_mouseAvailable) return 2;
+	port_write8 (0x64, 0x20);
+	
+	uint8_t b = port_read8 (0x60);
+	
+	//HACK!!! Some PCs (my HP laptop for instance) will actually return a
+	//bitflipped config, so bits 7 and 3 are set.  Just flip the whole byte
+	//so everything is in order.
+	if ((b & 0x80) && (b & 0x08)) b = ~b;
+	//if (b & 0x88) b = ~b;
+	_status = (b | 2);
+	
+	MouseWait (1);
+	if (!g_mouseAvailable) return 2;
+	port_write8 (0x64, 0x60);
+	MouseWait (1);
+	if (!g_mouseAvailable) return 2;
+	port_write8 (0x60, _status);
+	
+	//reset mouse
+	g_commandRunning = COMMAND_RESET;
+	MouseWrite (255);
+	
+	for (int i = 0; i < 20; i++)
+	{
+		port_write8(0x80, 0x00); //Wait a few seconds to make sure all the interrupts went through.
+	}
+	while (g_resetStages < 2) s();
+	g_commandRunning = COMMAND_NONE;
+	
+	//halt for 3 bytes, because we're supposed to get them
+	g_resetStages = 4;
+	
+	//tell the mouse to use default settings
+	g_commandRunning = COMMAND_SETDEFAULT;
+	MouseWrite (0xF6);
+	while (g_commandRunning) s();
+	
+	g_commandRunning = COMMAND_SETREPORT;
+	MouseWrite (0xF4);
+	while (g_commandRunning) s();
+	
+	g_commandRunning = COMMAND_GETDEVID;
+	MouseWrite (0xF2);
+	while (g_commandRunning) s();
+	
+	SetMouseSampleRate(6);
+	while (g_commandRunning) s();
+	
+	while (port_read8(0x64) & 2)
+		port_read8 (0x60);
+	
+	if (g_mouseAvailable)
+	{
+		g_mouseInitted = 1;
+		g_ps2MouseAvail = 1;
+	}
+	else
+	{
+		kprintf("PS/2 Mouse failed to initialize!");
+	}
+
     return 0;
 }
 
 // get/set mouse data
 int mouse_call(int thing, int val) {
-    switch(thing) {
-        case 0:
-            return is_bad ? 0 : mouse_x;
-        case 1:
-            return is_bad ? 0 : mouse_y;
-        case 2:
-            return is_bad ? 0 : buttons[val];
-        case 3:
-            mouse_x = val;
+    switch (thing) {
+        case 0: // get x
+            return g_currentPacket.xpos;
+        case 1: // get y
+            return g_currentPacket.ypos;
+        case 2: // get button, val = 1 2 3
+            if (val == 1)
+                return (g_currentPacket.flags & MOUSE_FLAG_L_BUTTON) != 0;
+            else if (val == 2)
+                return (g_currentPacket.flags & MOUSE_FLAG_R_BUTTON) != 0;
+            else if (val == 3)
+                return (g_currentPacket.flags & MOUSE_FLAG_M_BUTTON) != 0;
+            else
+                return 0;
+        case 3: // set x
+            g_currentPacket.xpos = val;
             return 0;
-        case 4:
-            mouse_y = val;
+        case 4: // set y
+            g_currentPacket.ypos = val;
             return 0;
-        case 5:
-            mouse_reset();
+        case 5: // reset
+            g_currentPacket.xpos = 0;
+            g_currentPacket.xpos = 0;
             return 0;
         default:
             return 0;
     }
 }
+
+void *__module_func_array[] = {
+    (void *) 0xF3A3C4D4, // magic
+    mouse_call,
+};

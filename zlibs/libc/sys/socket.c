@@ -67,7 +67,15 @@ ssize_t sendto(int sockfd, const void *buf, size_t len, int flags,
     return -1;
 }
 
+#include <fcntl.h>
+
 ssize_t recvfrom(int sockfd, void *buf, size_t len, int flags, struct sockaddr *src_addr, socklen_t *addrlen) {
+    // check if the socket is non-blocking and if so, add the MSG_DONTWAIT flag
+
+    int sock_flags = fcntl(sockfd, F_GETFL);
+    if (sock_flags & O_NONBLOCK)
+        flags |= MSG_DONTWAIT;
+
     recvfrom_arg_t args = {
         .sockfd = sockfd,
         .buf = buf,

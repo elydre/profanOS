@@ -110,6 +110,8 @@ static int get_parts(uint8_t parts[256], char *domain) {
         parts[i++] = (uint8_t)len;
         memcpy(&parts[i], token, len);
         i += len;
+        if (domain != token)
+            token[-1] = '.';
         token = strtok(NULL, ".");
     }
     parts[i] = 0;
@@ -292,10 +294,14 @@ struct hostent *gethostbyname(const char *name) {
     }
 
     uint32_t ip = 0;
-    int ret = get_ip(dup, &ip);
-    if (ret) {
-        h_errno = HOST_NOT_FOUND;
-        return NULL;
+    while (get_ip(dup, &ip)) {
+        // remove the string part before the first dot and try again, to support subdomains
+        char *dot = strchr(dup, '.');
+        if (!dot || !dot[1] || strchr(dot + 1, '.') == NULL) {
+            h_errno = HOST_NOT_FOUND;
+            return NULL;
+        }
+        memmove(dup, dot + 1, strlen(dot));
     }
 
     storage.h_name = dup;

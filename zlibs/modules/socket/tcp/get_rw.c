@@ -22,5 +22,10 @@ int socket_tcp_get_rw(socket_t *sock) {
             res |= FM_WRITE;
     }
 
+    if (data->state == TCP_STATE_SYN_SENT)
+        res |= FM_WRITE;
+
+    kprintf_serial("get_rw: readable: %d, writable: %d\n", !!(res & FM_READ), !!(res & FM_WRITE));
+
     return res;
 }

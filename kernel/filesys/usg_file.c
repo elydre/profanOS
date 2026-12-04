@@ -37,7 +37,7 @@ uint32_t kfu_file_create(const char *parent, const char *name) {
     parent_sid = kfu_path_to_sid(SID_ROOT, parent);
 
     if (!kfu_is_dir(parent_sid)) {
-        sys_warning("[file_create] Parent unreachable");
+        sys_warning("[file_create] Parent %s unreachable");
         return SID_NULL;
     }
 

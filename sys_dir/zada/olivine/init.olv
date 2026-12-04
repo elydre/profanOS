@@ -81,3 +81,13 @@ FUNC stp
 
     debug rbin
 END
+
+mkdir /share
+mv /zada/netsurf /share/netsurf
+
+sleep 1
+
+ping lite.duckduckgo.com
+// ping asqel.ddns.net
+
+// netsurf 'https://google.com' > /dev/null 2> /dev/userial

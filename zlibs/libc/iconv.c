@@ -11,15 +11,27 @@
 
 #include <profan.h>
 #include <iconv.h>
+#include <stdio.h>
+#include <string.h>
 
 iconv_t iconv_open(const char *tocode, const char *fromcode) {
-    return (PROFAN_FNI, (iconv_t) -1);
+    return (iconv_t) 1;
 }
 
 size_t iconv(iconv_t cd, char **inbuf, size_t *inbytesleft, char **outbuf, size_t *outbytesleft) {
-    return (PROFAN_FNI, (size_t) -1);
+    // pathtrough implementation that just copies the input to the output, ignoring encoding
+    if (inbuf && *inbuf && inbytesleft && *inbytesleft && outbuf && *outbuf && outbytesleft && *outbytesleft) {
+        size_t to_copy = *inbytesleft < *outbytesleft ? *inbytesleft : *outbytesleft;
+        memcpy(*outbuf, *inbuf, to_copy);
+        *inbuf += to_copy;
+        *outbuf += to_copy;
+        *inbytesleft -= to_copy;
+        *outbytesleft -= to_copy;
+        return to_copy;
+    }
+    return 0;
 }
 
 int iconv_close(iconv_t cd) {
-    return (PROFAN_FNI, -1);
+    return 0;
 }

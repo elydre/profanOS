@@ -186,6 +186,8 @@ int fm_reopen(int fd, const char *abs_path, int flags) {
 
     fd_data_t *fd_data;
 
+    kprintf_serial("[fm_reopen] %s\n", abs_path);
+
     uint32_t sid = kfu_path_to_sid(SID_ROOT, abs_path);
     int access = flags & O_ACCMODE;
 
