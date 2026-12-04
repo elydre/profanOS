@@ -349,14 +349,14 @@ int process_fork(registers_t *regs) {
         return ERROR_CODE;
     }
 
-    proc->regs.eax = regs->eax;
+    proc->regs.eax = 0;             // fork function returns 0 for child
     proc->regs.ebx = regs->ebx;
     proc->regs.ecx = regs->ecx;
     proc->regs.edx = regs->edx;
     proc->regs.esi = regs->esi;
     proc->regs.edi = regs->edi;
     proc->regs.eip = regs->eip;
-    proc->regs.esp = regs->esp + 20; // popa (interrupt.asm: isr_common_stub)
+    proc->regs.esp = regs->esp + 20; // stuff pushed by the cpu on isr (eip, cs, eflags, useresp, ss)
     proc->regs.ebp = regs->ebp;
     proc->regs.eflags = regs->eflags;
 

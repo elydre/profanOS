@@ -72,6 +72,8 @@ uint32_t dhcp_server_ip = 0;
 eth_info_t g_info;
 uint32_t g_eth_id;
 
+uint32_t g_timeout = 5000;
+
 /***************************************
  *                                    *
  *              REQUEST               *
@@ -407,25 +409,37 @@ int receive_offer(uint8_t *mac) {
         return 1;
     }
     int opt_len = packet_size - (opt - packet);
+    int is_offer = 0;
+    uint32_t router_ip_opt = 0;
+
     for (int i = 0; i < opt_len && opt[i] != 0xff; ) {
         if (opt[i] == 0) {
             i++;
             continue;
         }
         if (i + 2 < opt_len) {
-            if (opt[i] == 53 && opt[i + 1] == 1 && opt[i + 2] == 2) {
-                offered_ip = dhcp->yiaddr;
-                dhcp_server_ip = dhcp->siaddr;
-                free(packet);
-                memcpy(g_info.router_mac, eth->src_mac, 6);
-                return 0;
-            }
+            if (opt[i] == 53 && opt[i + 1] == 1 && opt[i + 2] == 2)
+                is_offer = 1;
+            if (opt[i] == 3 && i + 5 < opt_len && opt[i + 1] == 4)
+                router_ip_opt = *(uint32_t *)(&opt[i + 2]);
         }
         if (i + 1 < opt_len)
             i += opt[i + 1] + 2;
         else
             break;
     }
+
+    if (is_offer) {
+        offered_ip = dhcp->yiaddr;
+        if (router_ip_opt != 0)
+            dhcp_server_ip = router_ip_opt;
+        else
+            dhcp_server_ip = dhcp->siaddr;
+        memcpy(g_info.router_mac, eth->src_mac, 6);
+        free(packet);
+        return 0;
+    }
+
     free(packet);
     return 1;
 }
@@ -437,30 +451,28 @@ int receive_offer(uint8_t *mac) {
 ***************************************/
 
 int retrieve_ip(uint8_t *mac) {
+    uint32_t now;
+
     srand(syscall_timer_get_ms());
 
     send_dhcp_discover(mac);
+    now = syscall_timer_get_ms();
 
-    uint32_t now = syscall_timer_get_ms();
-    int fail = 1;
-    while (syscall_timer_get_ms() - now < 2000) {
-        fail = receive_offer(mac);
-        if (fail == 0)
-            break;
+    while (receive_offer(mac)) {
+        if (g_timeout && syscall_timer_get_ms() - now > g_timeout)
+            return 1;
         usleep(10000);
     }
-    if (fail)
-        return 1;
+
     send_dhcp_request(mac);
     now = syscall_timer_get_ms();
-    fail = 1;
-    while (syscall_timer_get_ms() - now < 2000) {
-        fail = receive_ack(mac);
-        if (fail == 0)
-            break;
+    while (receive_ack(mac)) {
+        if (g_timeout && syscall_timer_get_ms() - now > g_timeout)
+            return 2;
         usleep(10000);
     }
-    return fail;
+
+    return 0;
 }
 
 void print_ip(uint32_t ip) {
@@ -474,9 +486,17 @@ int main(int argc, char **argv) {
 
     carp_register('f', CARP_STANDARD, "force getting a new IP address");
     carp_register('q', CARP_STANDARD, "quiet mode, don't print the IP address");
+    carp_register('t', CARP_NEXT_INT, "timeout in ms (defaut=5000, 0=never)");
 
     if (carp_parse(argc, argv))
         return 1;
+
+    if (carp_isset('t')) {
+        if (carp_get_int('t') < 0)
+            g_timeout = 0;
+        else
+            g_timeout = (uint32_t) carp_get_int('t');
+    }
 
     int quiet = carp_isset('q');
 
@@ -506,6 +526,11 @@ int main(int argc, char **argv) {
         memcpy(&g_info.ip, &offered_ip, 4);
         modeth_set_info(g_eth_id, &g_info);
         print_ip(offered_ip);
+    } else if (!quiet) {
+        if (res == 1)
+            fprintf(stderr, "ip-get: error: no ip offer received before timeout\n");
+        else
+            fprintf(stderr, "ip-get: error: no acknowledgment received before timeout\n");
     }
 
     modeth_end(g_eth_id);

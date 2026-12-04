@@ -210,7 +210,7 @@ int scan_pci_for_e1000(e1000_t *e1000) {
         {INTEL_VEND, E1000_I217},
         {INTEL_VEND, E1000_82577LM},
         {INTEL_VEND, 0x15B7}
-    }, 3);
+    }, 4);
 
     if (pci == NULL)
         return 1;
