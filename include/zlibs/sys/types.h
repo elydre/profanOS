@@ -15,6 +15,11 @@
 #include <stdint.h>
 #include <stddef.h>
 
+typedef unsigned char  u_char;
+typedef unsigned short u_short;
+typedef unsigned int   u_int;
+typedef unsigned long  u_long;
+
 typedef int32_t  blkcnt_t;    // file block counts
 typedef int32_t  blksize_t;   // block sizes
 typedef int32_t  clock_t;     // system times in clock ticks or CLOCKS_PER_SEC
