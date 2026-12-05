@@ -56,8 +56,10 @@ int socket_tcp_connect(socket_t *sock, const struct sockaddr *addr, socklen_t ad
     data->remote_port = addr2->sin_port;
     data->remote_ip = addr2->sin_addr.s_addr;
     data->state = TCP_STATE_SYN_SENT;
-    tcp_send_syn(data);
     data->retries = 0;
+
+    TCP_SET_INFO(data, TCP_WAIT_ACK_MASK);
+    tcp_send_syn(data);
 
     while (data->state == TCP_STATE_SYN_SENT)
         process_sleep(process_get_pid(), 10);
