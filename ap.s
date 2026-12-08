@@ -3,6 +3,13 @@
 
 SERIAL_PORT equ 0x3f8
 
+mov ax, 0
+mov ds, 0
+
+mov bl, [0x6ffe]
+add bl, '0'
+mov byte [msg_to_replace], bl
+
 mov bx, msg
 loop:
 
@@ -29,7 +36,10 @@ out:
 	jmp start
 
 msg:
-	db "salut depuis le coeur1", 0x10, 0
+	db "Salut depuis le coeur ",
+msg_to_replace:
+	db "0"
+	db 0x0A, 0
 
 PS2_DATA   equ 0x60
 PS2_STATUS equ 0x64
@@ -71,5 +81,6 @@ start:
     jne $
 
 hang:
+	mov byte [0x6ffd], 1
 	hlt
     jmp hang
