@@ -26,6 +26,8 @@ _BEGIN_C_FILE
 #define AF_NETLINK  16
 #define AF_UNSPEC   0
 
+#define PF_INET AF_INET
+
 #define SOCK_STREAM     1
 #define SOCK_DGRAM      2
 #define SOCK_RAW        3
@@ -34,8 +36,21 @@ _BEGIN_C_FILE
 #define IPPROTO_TCP     6
 #define IPPROTO_UDP     17
 
-#define MSG_PEEK (1 << 0)
-#define MSG_DONTWAIT (1 << 1)
+
+#define MSG_OOB             0x1
+#define MSG_PEEK            0x2
+#define MSG_DONTROUTE       0x4
+#define MSG_EOR             0x8
+#define MSG_TRUNC           0x10
+#define MSG_CTRUNC          0x20
+#define MSG_WAITALL         0x40
+#define MSG_DONTWAIT        0x80
+#define MSG_BCAST           0x100
+#define MSG_MCAST           0x200
+#define MSG_NOSIGNAL        0x400
+#define MSG_CMSG_CLOEXEC    0x800
+#define MSG_WAITFORONE      0x1000
+#define MSG_CMSG_CLOFORK    0x2000
 
 typedef uint32_t socklen_t;
 typedef uint16_t sa_family_t;
@@ -68,6 +83,10 @@ ssize_t sendto(int sockfd, const void *buf, size_t len, int flags, const struct 
 ssize_t recvfrom(int sockfd, void *buf, size_t len, int flags, struct sockaddr *src_addr, socklen_t *addrlen);
 ssize_t send(int sockfd, const void *buf, size_t len, int flags);
 ssize_t recv(int sockfd, void *buf, size_t len, int flags);
+
+#define SHUT_RD 0
+#define SHUT_WR 1
+#define SHUT_RDWR 2
 
 int listen(int sockfd, int backlog);
 int accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen);

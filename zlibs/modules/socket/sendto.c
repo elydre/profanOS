@@ -9,17 +9,11 @@
 |   === elydre : https://github.com/elydre/profanOS ===         #######  \\   |
 \*****************************************************************************/
 
+#include <modules/socket.h>
 #include <errno.h>
-#include "udp.h"
 
 ssize_t socket_sendto(sendto_arg_t *args) {
-    int sockfd = args->sockfd;
-    const void *buf = args->buf;
-    size_t len = args->len;
-    int flags = args->flags;
-    const struct sockaddr *dest_addr = args->dest_addr;
-    socklen_t addrlen = args->addrlen;
-    socket_t *sock = socket_find_fd(sockfd);
+    socket_t *sock = socket_find_fd(args->sockfd);
     if (!sock)
         return -ENOTSOCK;
 
@@ -27,5 +21,6 @@ ssize_t socket_sendto(sendto_arg_t *args) {
     if (!prot || !prot->sendto)
         return -EINVAL;
 
-     return prot->sendto(sock, buf, len, flags, dest_addr, addrlen);
+     return prot->sendto(sock, args->buf, args->len,
+                args->flags, args->dest_addr, args->addrlen);
 }

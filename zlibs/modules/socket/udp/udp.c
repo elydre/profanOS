@@ -37,7 +37,7 @@ int socket_udp_init(socket_t *sock) {
 
 void socket_udp_tick(socket_t *sock) {
     if (sock->do_remove)
-        return ;
+        return;
     udp_t *info = sock->data;
     if (!info->send_len && sock->ref_count == 0) {
         udp_free_port(htons(info->local_port));
@@ -46,10 +46,10 @@ void socket_udp_tick(socket_t *sock) {
         free(info);
         sock->data = NULL;
         sock->type = 0;
-        return ;
+        return;
     }
     if (!info->send_len)
-        return ;
+        return;
     socket_on_send_udp(&info->send[0]);
     free(info->send[0].data);
     info->send_len--;

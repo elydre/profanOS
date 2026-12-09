@@ -12,12 +12,13 @@
 #include <minilib.h>
 
 #include "udp.h"
+#include "tcp.h"
 #include "ip.h"
 
 
 void socket_on_recv_ip(int len, uint8_t *packet) {
     if (len < 20)
-        return ;
+        return;
 
     ip_header_t header;
     header.v_ihl = packet[0];
@@ -26,7 +27,7 @@ void socket_on_recv_ip(int len, uint8_t *packet) {
     header.tot_len = packet[2] << 8;
     header.tot_len |= packet[3];
     if (header.tot_len > len)
-        return ;
+        return;
 
     header.id = packet[4] << 8;
     header.id |= packet[5];
@@ -53,6 +54,9 @@ void socket_on_recv_ip(int len, uint8_t *packet) {
     switch (header.protocol) {
         case 17: // udp
             socket_on_recv_udp(header.src_ip, header.dest_ip, header.data, header.data_len);
+            break;
+        case 6: // tcp
+            socket_on_recv_tcp(header.src_ip, header.dest_ip, header.data, header.data_len);
             break;
         default:
             break;

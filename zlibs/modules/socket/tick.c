@@ -16,6 +16,7 @@
 #include "udp.h"
 #include "ip.h"
 #include "arp.h"
+#include "tcp.h"
 
 #define ETHER_IP4 0x0800
 #define ETHER_ARP 0x0806
@@ -26,9 +27,11 @@ void socket_tick(int len, uint8_t *packet) {
             case SOCKET_UDP:
                 socket_udp_tick(&sockets[i]);
                 break;
+            case SOCKET_TCP:
+                socket_tcp_tick(&sockets[i]);
+                break;
             default:
-                sys_warning("%d %d %d\n", AF_INET, SOCK_DGRAM, 0);
-                sys_warning("Invalid socket type %d %d %d\n",
+                sys_warning("Invalid socket type %d %d %d",
                     sockets[i].type & 0xff,
                     (sockets[i].type >> 8) & 0xff,
                     (sockets[i].type >> 16));

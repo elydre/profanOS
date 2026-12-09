@@ -9,17 +9,16 @@
 |   === elydre : https://github.com/elydre/profanOS ===         #######  \\   |
 \*****************************************************************************/
 
+#include <modules/socket.h>
+#include <fcntl.h> // For O_NONBLOCK
 #include <errno.h>
-#include "udp.h"
 
 ssize_t socket_recvfrom(recvfrom_arg_t *args) {
-    int sockfd = args->sockfd;
-    void *buf = args->buf;
-    size_t len = args->len;
-    int flags = args->flags;
-    struct sockaddr *src_addr = args->src_addr;
-    socklen_t *addrlen = args->addrlen;
-    socket_t *sock = socket_find_fd(sockfd);
+    fd_data_t *data = fm_fd_to_data(args->sockfd);
+    if (!data || data->type != TYPE_SOCK)
+        return -ENOTSOCK;
+
+    socket_t *sock = socket_find_id(data->sock_id);
     if (!sock)
         return -ENOTSOCK;
 
@@ -27,5 +26,9 @@ ssize_t socket_recvfrom(recvfrom_arg_t *args) {
     if (!prot || !prot->recvfrom)
         return -EINVAL;
 
-     return prot->recvfrom(sock, buf, len, flags, src_addr, addrlen);
+    int flags = args->flags;
+    if (data->flags & O_NONBLOCK)
+        flags |= MSG_DONTWAIT;
+
+    return prot->recvfrom(sock, args->buf, args->len, flags, args->src_addr, args->addrlen);
 }
