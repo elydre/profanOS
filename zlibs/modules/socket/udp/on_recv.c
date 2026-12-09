@@ -17,7 +17,7 @@
 void socket_on_recv_udp(uint32_t src_ip, uint32_t dest_ip, uint8_t *data, int data_len) {
     udp_packet_t packet = {0};
     if (udp_parse_packet(src_ip, dest_ip, data, data_len, &packet, 1)) {
-        return ;
+        return;
     }
     for (int i = 0; i < sockets_len; i++) {
         if (sockets[i].type != SOCKET_UDP)

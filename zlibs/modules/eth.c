@@ -48,11 +48,11 @@ static int (*g_on_send)(const void *addr_phys, uint16_t len);
 void eth_register_nic(int (*on_send)(const void *addr_phys, uint16_t len), const uint8_t *mac) {
     if (!on_send || !mac) {
         sys_warning("eth_register_nic invalid parameters");
-        return ;
+        return;
     }
     g_on_send = on_send;
     mem_copy(eth_info.mac, mac, 6);
-    return ;
+    return;
 }
 
 // functions used as syscalls
@@ -103,7 +103,7 @@ uint32_t eth_start() {
 
 void eth_end(uint32_t id) {
     if (id == 0)
-        return ;
+        return;
     for (int i = 0; i < listeners_len; i++) {
         if (listeners[i].id == id && listeners[i].pid == (int)process_get_pid()) {
             remove_listener_at(i);
@@ -148,9 +148,9 @@ int eth_is_ready(uint32_t id) {
 void eth_recv(uint32_t id, void *data) {
     eth_listener_t *lis = get_listener(id, process_get_pid());
     if (lis == NULL)
-        return ;
+        return;
     if (lis->len == 0)
-        return ;
+        return;
     mem_copy(data, lis->packets[0].data, lis->packets[0].len);
 
     free(lis->packets[0].data);

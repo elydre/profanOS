@@ -18,7 +18,7 @@
 
 void socket_on_recv_ip(int len, uint8_t *packet) {
     if (len < 20)
-        return ;
+        return;
 
     ip_header_t header;
     header.v_ihl = packet[0];
@@ -27,7 +27,7 @@ void socket_on_recv_ip(int len, uint8_t *packet) {
     header.tot_len = packet[2] << 8;
     header.tot_len |= packet[3];
     if (header.tot_len > len)
-        return ;
+        return;
 
     header.id = packet[4] << 8;
     header.id |= packet[5];
