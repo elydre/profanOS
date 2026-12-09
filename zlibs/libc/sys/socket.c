@@ -13,6 +13,7 @@
 #include <profan.h>
 
 #include <sys/socket.h>
+#include <string.h>
 #include <stdio.h>
 #include <errno.h>
 
@@ -115,8 +116,6 @@ int accept(int sockfd, struct sockaddr *addr, socklen_t *addrlen) {
 int socketpair(int domain, int type, int protocol, int sv[2]) {
     return (PROFAN_FNI, -1);
 }
-
-#include <string.h>
 
 int getsockopt(int sockfd, int level, int optname, void *optval, socklen_t *optlen) {
     uint32_t val;
