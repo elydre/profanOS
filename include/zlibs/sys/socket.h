@@ -49,7 +49,6 @@ _BEGIN_C_FILE
 #define MSG_MCAST           0x200
 #define MSG_NOSIGNAL        0x400
 #define MSG_CMSG_CLOEXEC    0x800
-#define MSG_WAITFORONE      0x1000
 #define MSG_CMSG_CLOFORK    0x2000
 
 typedef uint32_t socklen_t;
