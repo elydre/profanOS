@@ -47,6 +47,7 @@ mod_t mods_at_boot[] = {
     {9,  "/lib/modules/hdaudio.pkm", "Loading intel HD audio driver"},
     {10, "/lib/modules/e1000.pkm",   "Initing e1000 ethernet card"},
     {11, "/lib/modules/rtl8168.pkm", "Initing rtl8168 ethernet card"},
+    {12, "/lib/modules/ne2k.pkm",    "Initing ne2000 ethernet card"},
 };
 
 int local_strlen(char *str) {
