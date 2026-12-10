@@ -17,7 +17,7 @@ static ssize_t read_block(socket_t *sock, void *buf, size_t len, int peek) {
     tcp_t *data = sock->data;
 
     while (data->recv_len == 0) {
-        if (data->state != TCP_STATE_OPEN || (flags & MSG_DONTWAIT) || TCP_GET_INFO(data, TCP_RECV_FIN_MASK))
+        if (data->state != TCP_STATE_OPEN || TCP_GET_INFO(data, TCP_RECV_FIN_MASK))
             break;
         process_sleep(process_get_pid(), 5);
     }
