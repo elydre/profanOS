@@ -11,14 +11,15 @@
 
 #include <kernel/snowflake.h>
 #include <kernel/process.h>
+#include <drivers/pci.h>
 #include <cpu/ports.h>
 #include <cpu/timer.h>
 #include <minilib.h>
+#include <system.h>
 
 #include <modules/hdaudio.h>
 #include <modules/filesys.h>
 #include <stdarg.h>
-#include <fcntl.h> // O_ flags
 
 #define wait(ms) process_sleep(process_get_pid(), ms)
 
@@ -45,57 +46,6 @@ static inline uint16_t mmio_inw(uint32_t base) {
 static inline uint32_t mmio_ind(uint32_t base) {
     return *(volatile uint32_t *) base;
 }
-
-///////////////////////////////////////////////////////////////////////////////////////////////
-
-typedef struct {
-    uint8_t bus;
-    uint8_t slot;
-    uint8_t func;
-} pci_addr_t;
-
-static void pci_write_config(pci_addr_t *pci, uint8_t offset, uint32_t value) {
-    uint32_t address = (1 << 31) | (pci->bus << 16) | (pci->slot << 11) | (pci->func << 8) | (offset & 0xFC);
-    port_write32(0xCF8, address);
-    port_write32(0xCFC, value);
-}
-
-static uint32_t pci_read_config(pci_addr_t *pci, uint32_t offset) {
-    uint32_t lbus  = (uint32_t) pci->bus;
-    uint32_t lslot = (uint32_t) pci->slot;
-    uint32_t lfunc = (uint32_t) pci->func;
-
-    // Write out the address
-    port_write32(0xCF8, (uint32_t)((lbus << 16) | (lslot << 11) |
-              (lfunc << 8) | (offset & 0xFC) | ((uint32_t) 0x80000000)));
-
-    return port_read32(0xCFC);
-}
-
-static uint32_t pci_get_bar(pci_addr_t *pci, uint8_t barN) {
-    return pci_read_config(pci, 0x10 + (barN * 4));
-}
-
-static pci_addr_t pci_find(uint16_t vendor, uint16_t device) {
-    // scan all PCI devices and return the first one that matches
-    for (int bus = 0; bus < 256; bus++) {
-        for (int slot = 0; slot < 16; slot++) {
-            for (int func = 0; func < 8; func++) {
-                pci_addr_t pci = {bus, slot, func};
-                uint16_t vid = pci_read_config(&pci, 0) & 0xffff;
-                if (vid == 0xFFFF)
-                    continue;
-                uint16_t did = (pci_read_config(&pci, 2) >> 16) & 0xffff;
-                if (vid == vendor && did == device) {
-                    return pci;
-                }
-            }
-        }
-    }
-    return (pci_addr_t){0xFF, 0xFF, 0xFF}; // not found
-}
-
-///////////////////////////////////////////////////////////////////////////////////////////////
 
 struct hda_info_t {
     uint32_t base;
@@ -193,70 +143,49 @@ void     hda_stop_sound(void);
 uint32_t hda_get_stream_position(void);
 
 #define HDA_VERB_ERROR 0
+#define HDA_RESPONSE_TIMEOUT 20
 
 ///////////////////////////////////////////////////////////////////////////////////////////////
 
 struct hda_info_t g_hda;
 uint32_t ticks;
-int g_log_fd;
 
-static void logf(const char *fmt, ...) {
-    if (g_log_fd < 0) {
-        return;
-    }
-
-    char buffer[512];
-    va_list args;
-    va_start(args, fmt);
-    kprintf_va2buf(buffer, fmt, args);
-    va_end(args);
-
-    fm_write(g_log_fd, buffer, str_len(buffer));
-}
+#define logf(...) sys_log("[HDA] "__VA_ARGS__)
+#define logf_nh(...) sys_log(__VA_ARGS__)
 
 int __init(void) {
-    g_log_fd = fm_open("/sys/kernel/hdaudio.log", O_WRONLY | O_CREAT | O_TRUNC);
-
-    if (g_log_fd < 0) {
-        return 1;
-    }
-
     mem_set(&g_hda, 0, sizeof(g_hda));
 
     // read other device informations
-    pci_addr_t device = pci_find(0x8086, 0x2668);
+    pci_device_t *device = pci_find_array((pci_findme_t[]) {
+        {0x8086, 0x2668}, // qemu
+        {0x8086, 0x3198}  // my laptop
+    }, 2);
 
-    if (device.bus == 0xFF && device.slot == 0xFF && device.func == 0xFF) {
-        device = pci_find(0x8086, 0x3198); // my laptop
+    if (device == NULL)
+        return 2; // skip
 
-        if (device.bus == 0xFF && device.slot == 0xFF && device.func == 0xFF) {
-            logf("HDA: No HDA PCI device found\n");
-            fm_close(g_log_fd);
-            g_log_fd = 2;
-            return 2; // skip
-        }
-    }
+    logf("Found HDA PCI device at %d:%d:%d\n",
+        device->bus,
+        device->slot,
+        device->function);
 
-    logf("HDA: Found HDA PCI device at %d:%d:%d\n",
-        device.bus,
-        device.slot,
-        device.func);
+    g_hda.base = device->bar[0] & 0xFFFFFFF0; // mask memory type
 
-    g_hda.base = pci_get_bar(&device, 0) & 0xFFFFFFF0; // mask memory type
-
-    logf("HDA: HDA PCI device MMIO base %x\n", g_hda.base);
+    logf("HDA PCI device MMIO base %x\n", g_hda.base);
 
     scuba_call_map((void *)g_hda.base, (void *)g_hda.base, 0);
 
     // configure PCI
-    pci_write_config(&device, 0x04, pci_read_config(&device, 0x04) | 0x6);
+    pci_write_config(device, 0x04, pci_read_config(device, 0x04) | 0x6);
 
-    hda_initalize_sound_card();
+    int ret = 0; // init return value
+    if (hda_initalize_sound_card() != 0) {
+        logf("Sound card initialization failed\n");
+        ret = 1;
+    }
 
-    fm_close(g_log_fd);
-    g_log_fd = 2;
-
-    return 0;
+    return ret;
 }
 
 void hda_map_memory(void) {
@@ -271,25 +200,20 @@ static int hda_initalize_sound_card(void) {
     // reset card and set operational state
     mmio_outd(hda_base + 0x08, 0x0);
     ticks = TIMER_TICKS;
-    while (TIMER_TICKS - ticks < 10) {
-        asm("nop");
-        if ((mmio_ind(hda_base + 0x08) & 0x1)==0x0) {
-            break;
+    while ((mmio_ind(hda_base + 0x08) & 0x1) != 0x0) {
+        if (TIMER_TICKS - ticks > HDA_RESPONSE_TIMEOUT) {
+            logf("[ERROR] card can not be reset\n");
+            return 1;
         }
     }
 
     mmio_outd(hda_base + 0x08, 0x1);
     ticks = TIMER_TICKS;
-    while (TIMER_TICKS - ticks < 10) {
-        asm("nop");
-        if ((mmio_ind(hda_base + 0x08) & 0x1)==0x1) {
-            break;
+    while ((mmio_ind(hda_base + 0x08) & 0x1) != 0x1) {
+        if (TIMER_TICKS - ticks > HDA_RESPONSE_TIMEOUT) {
+            logf("[ERROR] card can not be set to operational state\n");
+            return 1;
         }
-    }
-
-    if ((mmio_ind(hda_base + 0x08) & 0x1)==0x0) {
-        logf("HDA ERROR: card can not be set to operational state\n");
-        return 1;
     }
 
     // read capabilities
@@ -349,7 +273,7 @@ static int hda_initalize_sound_card(void) {
     }
 
     if ((mmio_inw(hda_base + 0x4A) & 0x8000) == 0x0000) { // CORB read pointer was not reseted
-        logf("HDA: CORB pointer can not be put to reset state\n");
+        logf("CORB pointer can not be put to reset state\n");
         goto hda_use_pio_interface;
     }
 
@@ -364,7 +288,7 @@ static int hda_initalize_sound_card(void) {
     }
 
     if ((mmio_inw(hda_base + 0x4A) & 0x8000) == 0x8000) { // CORB read pointer is still in reset
-        logf("HDA: CORB pointer can not be put from reset state\n");
+        logf("CORB pointer can not be put from reset state\n");
         goto hda_use_pio_interface;
     }
 
@@ -410,7 +334,7 @@ static int hda_initalize_sound_card(void) {
         codec_id = hda_send_verb(codec_number, 0, 0xF00, 0);
 
         if (codec_id != HDA_VERB_ERROR) {
-            logf("HDA: CORB/RIRB communication interface\n");
+            logf("CORB/RIRB communication interface\n");
             hda_initalize_codec(codec_number);
             return; // initalization is complete
         }
@@ -427,7 +351,7 @@ static int hda_initalize_sound_card(void) {
         codec_id = hda_send_verb(codec_number, 0, 0xF00, 0);
 
         if (codec_id != HDA_VERB_ERROR) {
-            logf("HDA: PIO communication interface\n");
+            logf("PIO communication interface\n");
             return hda_initalize_codec(codec_number);
         }
     }
@@ -448,18 +372,12 @@ static uint32_t hda_send_verb(uint32_t codec, uint32_t node, uint32_t verb, uint
 
         // wait for response
         ticks = TIMER_TICKS;
-        while (TIMER_TICKS - ticks < 5) {
-            asm("nop");
-            if (mmio_inw(g_hda.base + 0x58) ==
-                        g_hda.corb_pointer) {
-                break;
+        while (mmio_inw(g_hda.base + 0x58) != g_hda.corb_pointer) {
+            if (TIMER_TICKS - ticks > HDA_RESPONSE_TIMEOUT) {
+                logf("[ERROR] corb/rirp no response\n");
+                g_hda.communication_type = HDA_UNINITALIZED;
+                return HDA_VERB_ERROR;
             }
-        }
-
-        if (mmio_inw(g_hda.base + 0x58) != g_hda.corb_pointer) {
-            logf("HDA ERROR: no response\n");
-            g_hda.communication_type = HDA_UNINITALIZED;
-            return HDA_VERB_ERROR;
         }
 
         // read response
@@ -490,9 +408,7 @@ static uint32_t hda_send_verb(uint32_t codec, uint32_t node, uint32_t verb, uint
 
         // pool for response
         ticks = TIMER_TICKS;
-        while (TIMER_TICKS - ticks < 6) {
-            asm("nop");
-
+        while (TIMER_TICKS - ticks <= HDA_RESPONSE_TIMEOUT) {
             // wait for Immediate Result Valid bit = set and Immediate Command Busy bit = clear
             if ((mmio_inw(g_hda.base + 0x68) & 0x3)==0x2) {
                 // clear Immediate Result Valid bit
@@ -503,8 +419,8 @@ static uint32_t hda_send_verb(uint32_t codec, uint32_t node, uint32_t verb, uint
             }
         }
 
-        // there was no response after 6 ms
-        logf("HDA ERROR: no response\n");
+        // there was no response after the delay
+        logf("[ERROR] pio no response\n");
         g_hda.communication_type = HDA_UNINITALIZED;
         return HDA_VERB_ERROR;
     }
@@ -576,19 +492,19 @@ static int hda_initalize_codec(uint32_t codec_number) {
     // test if this codec exist
     uint32_t codec_id = hda_send_verb(codec_number, 0, 0xF00, 0);
 
-    if (codec_id == 0x00000000) {
-        logf("HDA ERROR: Codec %d does not exist\n", codec_number);
+    if (codec_id == HDA_VERB_ERROR) {
+        logf("[ERROR] Codec %d does not respond\n", codec_number);
         return 1;
     }
 
     g_hda.codec_number = codec_number;
 
-    //log basic codec info
+    // log basic codec info
     logf("Codec %d\n", codec_number);
     logf("Vendor: %x\n", (codec_id >> 16) /*(pci_get_vendor_name(codec_id>>16))*/); //PROFAN EDIT
     logf("Number: %x\n", (codec_id & 0xFFFF));
 
-    //find Audio Function Groups
+    // find Audio Function Groups
     uint32_t subordinate_node_count_reponse = hda_send_verb(codec_number, 0, 0xF00, 0x04);
 
     logf("First Group node: %d Number of Groups: %d\n", (subordinate_node_count_reponse >> 16) & 0xFF,
@@ -601,7 +517,7 @@ static int hda_initalize_codec(uint32_t codec_number) {
         }
     }
 
-    logf("HDA ERROR: No AFG founded\n");
+    logf("[ERROR] No AFG founded\n");
     return 1;
 }
 
@@ -629,7 +545,9 @@ static int hda_initalize_audio_function_group(uint32_t afg_node_number) {
     logf("AFG output amp capabilities:    %x\n", g_hda.afg_node_output_amp_capabilities);
 
     // log all AFG nodes and find useful PINs
-    logf("\nLIST OF ALL NODES IN AFG:\n");
+    logf("-----\n");
+    logf("LIST OF ALL NODES IN AFG:\n");
+
     uint32_t subordinate_node_count_reponse =
             hda_send_verb(g_hda.codec_number, afg_node_number, 0xF00, 0x04);
 
@@ -649,29 +567,29 @@ static int hda_initalize_audio_function_group(uint32_t afg_node_number) {
 
         // process node
         if (type_of_node == HDA_WIDGET_AUDIO_OUTPUT) {
-            logf("Audio Output");
+            logf_nh("Audio Output");
 
             // disable every audio output by connecting it to stream 0
             hda_send_verb(g_hda.codec_number, node, 0x706, 0x00);
 
         } else if (type_of_node == HDA_WIDGET_AUDIO_INPUT) {
-            logf("Audio Input");
+            logf_nh("Audio Input");
         } else if (type_of_node == HDA_WIDGET_AUDIO_MIXER) {
-            logf("Audio Mixer");
+            logf_nh("Audio Mixer");
         } else if (type_of_node == HDA_WIDGET_AUDIO_SELECTOR) {
-            logf("Audio Selector");
+            logf_nh("Audio Selector");
         } else if (type_of_node == HDA_WIDGET_PIN_COMPLEX) {
-            logf("Pin Complex ");
+            logf_nh("Pin Complex ");
 
             // read type of PIN
             type_of_node = (hda_send_verb(g_hda.codec_number, node, 0xF1C, 0x00) >> 20) & 0xF;
             if (type_of_node == HDA_PIN_LINE_OUT) {
-                logf("Line Out");
+                logf_nh("Line Out");
 
                 // save this node, this variable contain number of last alternative output
                 pin_alternative_output_node_number = node;
             } else if (type_of_node == HDA_PIN_SPEAKER) {
-                logf("Speaker ");
+                logf_nh("Speaker ");
 
                 // first speaker node is default speaker
                 if (pin_speaker_default_node_number == 0) {
@@ -685,69 +603,69 @@ static int hda_initalize_audio_function_group(uint32_t afg_node_number) {
                         // find if is device output capable
                         if ((hda_send_verb(g_hda.codec_number, node, 0xF00, 0x0C) & 0x10) == 0x10) {
                             // there is connected device
-                            logf("connected output device");
+                            logf_nh("connected output device");
 
                             // we will use first pin with connected device, so save node number only for first PIN
                             if (pin_speaker_node_number == 0) {
                                 pin_speaker_node_number = node;
                             }
                         } else {
-                            logf("not output capable");
+                            logf_nh("not output capable");
                         }
                     } else {
-                        logf("not jack or fixed device");
+                        logf_nh("not jack or fixed device");
                     }
                 } else {
-                    logf("no output device");
+                    logf_nh("no output device");
                 }
             } else if (type_of_node == HDA_PIN_HEADPHONE_OUT) {
-                logf("Headphone Out");
+                logf_nh("Headphone Out");
 
                 // save node number
                 // TODO: handle if there are multiple HP nodes
                 pin_headphone_node_number = node;
             } else if (type_of_node == HDA_PIN_CD) {
-                logf("CD");
+                logf_nh("CD");
                 pin_alternative_output_node_number = node;
             } else if (type_of_node == HDA_PIN_SPDIF_OUT) {
-                logf("SPDIF Out");
+                logf_nh("SPDIF Out");
                 pin_alternative_output_node_number = node;
             } else if (type_of_node == HDA_PIN_DIGITAL_OTHER_OUT) {
-                logf("Digital Other Out");
+                logf_nh("Digital Other Out");
                 pin_alternative_output_node_number = node;
             } else if (type_of_node == HDA_PIN_MODEM_LINE_SIDE) {
-                logf("Modem Line Side");
+                logf_nh("Modem Line Side");
                 pin_alternative_output_node_number = node;
             } else if (type_of_node==HDA_PIN_MODEM_HANDSET_SIDE) {
-                logf("Modem Handset Side");
+                logf_nh("Modem Handset Side");
                 pin_alternative_output_node_number = node;
             } else if (type_of_node == HDA_PIN_LINE_IN) {
-                logf("Line In");
+                logf_nh("Line In");
             } else if (type_of_node == HDA_PIN_AUX) {
-                logf("AUX");
+                logf_nh("AUX");
             } else if (type_of_node == HDA_PIN_MIC_IN) {
-                logf("Mic In");
+                logf_nh("Mic In");
             } else if (type_of_node == HDA_PIN_TELEPHONY) {
-                logf("Telephony");
+                logf_nh("Telephony");
             } else if (type_of_node == HDA_PIN_SPDIF_IN) {
-                logf("SPDIF In");
+                logf_nh("SPDIF In");
             } else if (type_of_node == HDA_PIN_DIGITAL_OTHER_IN) {
-                logf("Digital Other In");
+                logf_nh("Digital Other In");
             } else if (type_of_node == HDA_PIN_RESERVED) {
-                logf("Reserved");
+                logf_nh("Reserved");
             } else if (type_of_node == HDA_PIN_OTHER) {
-                logf("Other");
+                logf_nh("Other");
             }
         } else if (type_of_node==HDA_WIDGET_POWER_WIDGET) {
-            logf("Power Widget");
+            logf_nh("Power Widget");
         } else if (type_of_node==HDA_WIDGET_VOLUME_KNOB) {
-            logf("Volume Knob");
+            logf_nh("Volume Knob");
         } else if (type_of_node==HDA_WIDGET_BEEP_GENERATOR) {
-            logf("Beep Generator");
+            logf_nh("Beep Generator");
         } else if (type_of_node==HDA_WIDGET_VENDOR_DEFINED) {
-            logf("Vendor defined");
+            logf_nh("Vendor defined");
         } else {
-            logf("Reserved type");
+            logf_nh("Reserved type");
         }
 
         // log all connected nodes
@@ -756,11 +674,11 @@ static int hda_initalize_audio_function_group(uint32_t afg_node_number) {
         uint16_t connection_entry_node = hda_get_node_connection_entry(g_hda.codec_number, node, 0);
 
         while (connection_entry_node != 0x0000) {
-            logf(" -> %d", connection_entry_node);
+            logf_nh(" -> %d", connection_entry_node);
             connection_entry_number++;
             connection_entry_node = hda_get_node_connection_entry(g_hda.codec_number, node, connection_entry_number);
         }
-        logf("\n");
+        logf_nh("\n");
     }
 
     // reset variables of second path
@@ -771,7 +689,7 @@ static int hda_initalize_audio_function_group(uint32_t afg_node_number) {
     g_hda.second_output_amp_node_capabilities = 0;
 
     // initalize output PINs
-    logf("\n");
+    logf("-----\n");
 
     if (pin_speaker_default_node_number != 0) {
         // initalize speaker
@@ -797,7 +715,7 @@ static int hda_initalize_audio_function_group(uint32_t afg_node_number) {
 
         // if codec has also headphone output, initalize it
         if (pin_headphone_node_number != 0) {
-            logf("\nHeadphone output\n");
+            logf("Headphone output\n");
             hda_initalize_output_pin(pin_headphone_node_number); // initalize headphone output
             g_hda.pin_headphone_node_number = pin_headphone_node_number; // save headphone node number
 
@@ -890,7 +808,7 @@ static void hda_initalize_output_pin(uint32_t pin_node_number) {
     } else if (type_of_first_connected_node == HDA_WIDGET_AUDIO_SELECTOR) {
         hda_initalize_audio_selector(first_connected_node_number);
     } else {
-        logf("HDA ERROR: PIN have connection %d\n", first_connected_node_number);
+        logf("[ERROR] PIN have connection %d\n", first_connected_node_number);
     }
 }
 
@@ -957,7 +875,7 @@ static void hda_initalize_audio_output(uint32_t audio_output_node_number) {
 
 static void hda_initalize_audio_mixer(uint32_t audio_mixer_node_number) {
  if (g_hda.length_of_node_path>=10) {
-    logf("HDA ERROR: too long path\n");
+    logf("[ERROR] too long path\n");
     return;
  }
     logf("Initalizing Audio Mixer %d\n", audio_mixer_node_number);
@@ -996,13 +914,13 @@ static void hda_initalize_audio_mixer(uint32_t audio_mixer_node_number) {
     } else if (type_of_first_connected_node == HDA_WIDGET_AUDIO_SELECTOR) {
         hda_initalize_audio_selector(first_connected_node_number);
     } else {
-        logf("HDA ERROR: Mixer have connection %d\n", first_connected_node_number);
+        logf("[ERROR] Mixer have connection %d\n", first_connected_node_number);
     }
 }
 
 static void hda_initalize_audio_selector(uint32_t audio_selector_node_number) {
     if (g_hda.length_of_node_path >= 10) {
-        logf("HDA ERROR: too long path\n");
+        logf("[ERROR] too long path\n");
         return;
     }
 
@@ -1047,7 +965,7 @@ static void hda_initalize_audio_selector(uint32_t audio_selector_node_number) {
     } else if (type_of_first_connected_node == HDA_WIDGET_AUDIO_SELECTOR) {
         hda_initalize_audio_selector(first_connected_node_number);
     } else {
-        logf("HDA ERROR: Selector have connection %d\n", first_connected_node_number);
+        logf("[ERROR] Selector have connection %d\n", first_connected_node_number);
     }
 }
 
@@ -1069,14 +987,14 @@ void hda_check_headphone_connection_change(void) {
     if (headphone_connected && g_hda.selected_output_node == g_hda.pin_output_node_number) {
         hda_disable_pin_output(g_hda.codec_number, g_hda.pin_output_node_number);
         g_hda.selected_output_node = g_hda.pin_headphone_node_number;
-        // logf("\nHDA: Headphone connected, switched output to HP\n");
+        // logf("Headphone connected, switched output to HP\n");
     }
 
     // headphone was disconnected
     else if (!headphone_connected && g_hda.selected_output_node == g_hda.pin_headphone_node_number) {
         hda_enable_pin_output(g_hda.codec_number, g_hda.pin_output_node_number);
         g_hda.selected_output_node = g_hda.pin_output_node_number;
-        // logf("\nHDA: Headphone disconnected, switched output to speaker\n");
+        // logf("Headphone disconnected, switched output to speaker\n");
     }
 }
 
@@ -1170,7 +1088,7 @@ void hda_play_pcm_data(uint32_t sample_rate, void* pcm_data, uint32_t buffer_siz
     }
 
     if ((mmio_inb(g_hda.output_stream_base + 0x00) & 0x2) == 0x2) {
-        logf("HDA: can not stop stream\n");
+        logf("[ERROR] can not stop stream\n");
         return;
     }
 
@@ -1186,7 +1104,7 @@ void hda_play_pcm_data(uint32_t sample_rate, void* pcm_data, uint32_t buffer_siz
     }
 
     if ((mmio_inb(g_hda.output_stream_base + 0x00) & 0x1)==0x0) {
-        // logf("HDA: can not start resetting stream\n");
+        // logf("can not start resetting stream\n");
     }
 
     wait(5);
@@ -1201,7 +1119,7 @@ void hda_play_pcm_data(uint32_t sample_rate, void* pcm_data, uint32_t buffer_siz
     }
 
     if ((mmio_inb(g_hda.output_stream_base + 0x00) & 0x1)==0x1) {
-        logf("HDA: can not stop resetting stream\n");
+        logf("[ERROR] can not stop resetting stream\n");
         return;
     }
 

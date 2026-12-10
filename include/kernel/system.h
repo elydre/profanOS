@@ -47,13 +47,14 @@ uint32_t sys_get_kernel_time(void);
 
 void kernel_exit_current(void);
 
-extern char sys_safe_buffer[256];
 int sys_set_reporter(int (*reporter)(char *));
 
 void sys_reboot(void);
 void sys_shutdown(void);
 int  sys_power(int action);
 void sys_nothing_todo(void);
+
+int sys_log(char *msg, ...);
 
 void sys_warning(char *msg, ...);
 void sys_error(char *msg, ...);
@@ -69,6 +70,7 @@ int elf_start(char *file, int sleep, char **argv, int *pid_ptr);
 // pok.c
 int      mod_load(char *path, uint32_t lib_id);
 int      mod_unload(uint32_t lib_id);
+int      mod_trigger_atdeath(int pid);
 uint32_t mod_get_func(uint32_t lib_id, uint32_t func_id);
 
 #define sys_fatal(msg, ...) sod_fatal(__FILE__, __LINE__, msg, ##__VA_ARGS__)

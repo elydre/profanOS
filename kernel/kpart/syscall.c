@@ -13,8 +13,8 @@
 #include <kernel/butterfly.h>
 #include <kernel/snowflake.h>
 #include <kernel/process.h>
-#include <kernel/afft.h>
 #include <drivers/rtc.h>
+#include <kernel/afft.h>
 #include <cpu/timer.h>
 #include <gui/gnrtx.h>
 #include <gui/vesa.h>
@@ -66,7 +66,7 @@ void *SYSCALL_ARRAY[] = {
     elf_exec,              // 23
 
     // process.h + runtime.h
-    process_create,        // 24
+    process_create_user,   // 24
     process_fork,          // 25
     process_sleep,         // 26
     process_wakeup,        // 27

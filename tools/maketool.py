@@ -20,6 +20,7 @@ SHOW_CMD    = False     # show full command line     [0]
 COMPCT_LINE = True      # cut line if too long       [1]
 LOG_FILE    = True      # write build logs file      [1]
 DEBUG_MKFS  = True      # run mkfsv4 with valgrind   [0]
+USE_THREADS = True      # multi-thread compiling     [1]
 
 # SETUP
 TOOLS_DIR = "tools"
@@ -67,7 +68,7 @@ ZLIB_FLAGS = f"{CFLAGS} -Wno-unused -Werror -fPIC"
 STT_FLAGS  = f"{CFLAGS} -Wno-unused -Werror -fPIC"
 MOD_FLAGS  = f"{CFLAGS} -Wno-unused -Werror -fPIC -I include/kernel -D_KERNEL_MODULE"
 
-KERN_LINK  = f"-m elf_i386 -T {TOOLS_DIR}/link_kernel.ld -Map {OUT_DIR}/make/kernel.map"
+KERN_LINK  = f"-m elf_i386 -T {TOOLS_DIR}/link_kernel.ld -Map {OUT_DIR}/make/ldkernel.map"
 LD_FLAGS   = "-m elf_i386 -nostdlib"
 
 QEMU_SPL   = "qemu-system-i386 -device ahci,id=ahci -drive file=disk.img,id=disk,if=none,format=raw -device ide-hd,drive=disk,bus=ahci.0"
@@ -75,6 +76,7 @@ QEMU_KVM   = "qemu-system-i386 -enable-kvm -m 256M"
 
 QEMU_FLAGS = "-serial stdio"
 QEMU_AUDIO = "-m 256M -device intel-hda -device hda-duplex"
+QEMU_NETDG = "-netdev user,id=u1 -device e1000,netdev=u1 -object filter-dump,id=f1,netdev=u1,file=dump.dat"
 
 COLOR_INFO = (120, 250, 161)
 COLOR_EXEC = (170, 170, 170)
@@ -122,6 +124,12 @@ def files_in_dir_rec(directory, extention):
             liste.append(f"{directory}/{file}")
 
     return liste
+
+def threadable_call(function, args):
+    if USE_THREADS:
+        threading.Thread(target=function, args=args).start()
+    else:
+        function(*args)
 
 def print_and_exec(command):
     try:
@@ -213,10 +221,10 @@ def elf_image():
     total = len(need["c"]) + len(need["asm"])
 
     for file in need["c"]:
-        threading.Thread(target=f_temp, args=(file, "c")).start()
+        threadable_call(f_temp, (file, "c"))
 
     for file in need["asm"]:
-        threading.Thread(target=f_temp, args=(file, "asm")).start()
+        threadable_call(f_temp, (file, "asm"))
 
     while total: pass # on a besoin d'attendre que tout soit fini
 
@@ -305,8 +313,8 @@ def build_disk_elfs():
         required_libs = get_required_libs(name, liblist)
 
         print_and_exec(f"{CC} -c {name} -o {fname}.o {ZAPP_FLAGS}")
-        print_and_exec(f"{LD} {LD_FLAGS} -T {TOOLS_DIR}/link_elf.ld -L {OUT_DIR}/zlibs -o " +
-                       f"{fname}.elf {OUT_DIR}/make/entry_elf.o {fname}.o -lc " +
+        print_and_exec(f"{LD} {LD_FLAGS} -T {TOOLS_DIR}/link_elf.ld -L {OUT_DIR}/zlibs -rpath {OUT_DIR}/zlibs " +
+                       f"-o {fname}.elf {OUT_DIR}/make/entry_elf.o {fname}.o -lc " +
                        ' '.join([f'-l{lib[3:]}' for lib in required_libs]))
         print_and_exec(f"rm {fname}.o")
         total -= 1
@@ -341,7 +349,7 @@ def build_disk_elfs():
             if lib not in libs_name:
                 cprint(COLOR_EROR, f"maketool: {name}: library '{lib}' not found\n{' '*10}available: {libs_name}")
                 os._exit(1)
-        print_and_exec(f"{LD} {LD_FLAGS} -T {TOOLS_DIR}/link_elf.ld -L {OUT_DIR}/zlibs " +
+        print_and_exec(f"{LD} {LD_FLAGS} -T {TOOLS_DIR}/link_elf.ld -L {OUT_DIR}/zlibs -rpath {OUT_DIR}/zlibs " +
                           f"-o {OUT_DIR}/{name}.elf {OUT_DIR}/make/entry_elf.o {' '.join(objs)} -lc " +
                             ' '.join([f'-l{lib[3:]}' for lib in required_libs]))
 
@@ -486,11 +494,11 @@ def build_disk_elfs():
 
     for name in lib_build_list:
         fname = f"{OUT_DIR}/{remove_ext(name)}"
-        threading.Thread(target = build_c_to_obj, args=(name, fname, "lib")).start()
+        threadable_call(build_c_to_obj, (name, fname, "lib"))
 
     for name in stt_build_list:
         fname = f"{OUT_DIR}/{ZLIBS_DIR}/{remove_ext(name.split('/')[-1])}"
-        threading.Thread(target = build_c_to_stt, args=(name, fname)).start()
+        threadable_call(build_c_to_stt, (name, fname))
 
     while total:
         # wait for all threads to finish
@@ -514,23 +522,23 @@ def build_disk_elfs():
 
     for name in mod_build_list:
         fname = f"{OUT_DIR}/{remove_ext(name)}"
-        threading.Thread(target = build_c_to_mod, args=(name, fname)).start()
+        threadable_call(build_c_to_mod, (name, fname))
 
     for name in mmf_build_list:
         fname = f"{OUT_DIR}/{remove_ext(name)}"
-        threading.Thread(target = build_c_to_obj, args=(name, fname, "mod")).start()
+        threadable_call(build_c_to_obj, (name, fname, "mod"))
 
     for name in elf_build_list:
         fname = f"{OUT_DIR}/{remove_ext(name)}"
-        threading.Thread(target = build_c_to_elf, args=(name, fname, libs_name + stts_name)).start()
+        threadable_call(build_c_to_elf, (name, fname, libs_name + stts_name))
 
     for name in bin_build_list:
         fname = f"{OUT_DIR}/{remove_ext(name)}"
-        threading.Thread(target = build_c_to_sys, args=(name, fname, stts_name)).start()
+        threadable_call(build_c_to_sys, (name, fname, stts_name))
 
     for name in dir_build_list:
         fname = f"{OUT_DIR}/{remove_ext(name)}"
-        threading.Thread(target = build_c_to_obj, args=(name, fname, "exe")).start()
+        threadable_call(build_c_to_obj, (name, fname, "exe"))
 
     while total:
         # wait for all threads to finish
@@ -652,17 +660,27 @@ def gen_disk(force=True, with_src=False):
     for dir_name in HDD_MAP:
         print_and_exec(f"mkdir -p {OUT_DIR}/disk/{dir_name}")
 
-        if HDD_MAP[dir_name] is None: continue
+        if HDD_MAP[dir_name] is None:
+            continue
 
         if isinstance(HDD_MAP[dir_name], str):
             if dir_name == "lib":
-                os.makedirs(f"{OUT_DIR}/disk/{dir_name}/{ZLIBS_MOD}")
-                print_and_exec(f"cp -r {HDD_MAP[dir_name]}/*.* {OUT_DIR}/disk/{dir_name}")
-                print_and_exec(f"cp -r {HDD_MAP[dir_name]}/{ZLIBS_MOD}/*.* {OUT_DIR}/disk/{dir_name}/modules")
+                for elm in os.listdir(HDD_MAP[dir_name]):
+                    if os.path.isfile(f"{HDD_MAP[dir_name]}/{elm}"):
+                        print_and_exec(f"cp {HDD_MAP[dir_name]}/{elm} {OUT_DIR}/disk/{dir_name}")
+                    elif elm == ZLIBS_MOD:
+                        if not os.path.exists(f"{OUT_DIR}/disk/{dir_name}/{elm}"):
+                            os.makedirs(f"{OUT_DIR}/disk/{dir_name}/{elm}")
+                        for mod in os.listdir(f"{HDD_MAP[dir_name]}/{elm}"):
+                            if not os.path.isfile(f"{HDD_MAP[dir_name]}/{elm}/{mod}"):
+                                continue
+                            print_and_exec(f"cp {HDD_MAP[dir_name]}/{elm}/{mod} {OUT_DIR}/disk/{dir_name}/{elm}")
+                    elif not elm.startswith("lib"):
+                        print_and_exec(f"cp -r {HDD_MAP[dir_name]}/{elm} {OUT_DIR}/disk/{dir_name}")
 
             elif dir_name == "bin":
                 for elm in os.listdir(HDD_MAP[dir_name]):
-                    if not os.path.isdir(f"{HDD_MAP[dir_name]}/{elm}"):
+                    if os.path.isfile(f"{HDD_MAP[dir_name]}/{elm}"):
                         print_and_exec(f"cp {HDD_MAP[dir_name]}/{elm} {OUT_DIR}/disk/{dir_name}")
                     if not os.path.exists(f"{OUT_DIR}/disk/{dir_name}/{elm}"):
                         os.makedirs(f"{OUT_DIR}/disk/{dir_name}/{elm}")
@@ -688,7 +706,7 @@ def gen_disk(force=True, with_src=False):
 
     print_info_line("copy sys/ directory")
     print_and_exec(f"gcc -c {TOOLS_DIR}/entry_elf.c -o {OUT_DIR}/disk/sys/zentry.o {ZAPP_FLAGS}")
-    print_and_exec(f"cp {OUT_DIR}/make/kernel.map {OUT_DIR}/disk/sys/ 2> /dev/null || true")
+    print_and_exec(f"cp {OUT_DIR}/make/ldkernel.map {OUT_DIR}/disk/sys/ 2> /dev/null || true")
 
     for dir_name in ZHEADERS:
         if not (os.path.exists(dir_name) or with_src):
@@ -710,15 +728,17 @@ def gen_disk(force=True, with_src=False):
     print_and_exec(("valgrind "if DEBUG_MKFS else "") + f"./{OUT_DIR}/make/mkfsv4 -t \"$(pwd)/{OUT_DIR}/disk\" initrd.bin")
 
 
-def qemu_run(kvm = False, audio = False):
+def qemu_run(kvm = False, audio = False, net_debug = False):
     make_iso()
 
     qemu_cmd = QEMU_KVM if kvm else QEMU_SPL
-
     qemu_args = QEMU_FLAGS
 
     if audio:
         qemu_args += f" {QEMU_AUDIO}"
+
+    if net_debug:
+        qemu_cmd += f" {QEMU_NETDG}"
 
     cprint(COLOR_INFO, "starting qemu...")
 
@@ -728,9 +748,9 @@ def make_help():
     help_lines = (
         ("make [help]", "show this help message"),
         None,
-        ("make elf",        "build the kernel in elf format"),
+        ("make kernel",     "build the kernel in elf format"),
         ("make disk",       "build classic disk image"),
-        ("make bdisk",    "build disk image with source code"),
+        ("make bdisk",      "build disk image with source code"),
         None,
         ("make iso",        "build the iso image of profanOS"),
         ("make miso",       "build the iso with more grub options"),
@@ -744,6 +764,7 @@ def make_help():
         ("make run",        "run the profanOS.iso in qemu"),
         ("make krun",       "run the profanOS.iso with kvm"),
         ("make srun",       "run the profanOS.iso with sound"),
+        ("make run_ndbg",   "run the profanOS.iso with network debug")
     )
 
     for e in help_lines:
@@ -759,7 +780,7 @@ def make_help():
 
 
 assos = {
-    "elf": elf_image,
+    "kernel": elf_image,
     "help": make_help,
     "disk": lambda: gen_disk(True),
     "bdisk": lambda: gen_disk(True, True),
@@ -768,6 +789,7 @@ assos = {
     "run": lambda: qemu_run(),
     "krun": lambda: qemu_run(True),
     "srun": lambda: qemu_run(False, True),
+    "run_ndbg": lambda: qemu_run(False, False, True),
     "kver": get_kernel_version,
 }
 

@@ -72,6 +72,8 @@ void profan_print_trace(void) {
     for (int i = 0; i < 8 && ebp; i++) {
         if (ebp->eip >= 0xB0000000 && ebp->eip < 0xC0000000)
             break; // deluge
+        if (ebp->eip < 0x200000)
+            break;
 
         name = dlg_fn_name((void *) ebp->eip, &libname);
 
@@ -119,6 +121,8 @@ int profan_syscall(uint32_t id, ...) {
     uint32_t a3 = va_arg(args, uint32_t);
     uint32_t a4 = va_arg(args, uint32_t);
     uint32_t a5 = va_arg(args, uint32_t);
+
+    va_end(args);
 
     asm volatile(
         "int $0x80"

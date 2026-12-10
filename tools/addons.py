@@ -29,7 +29,7 @@ except Exception as e:
     sys.exit(1)
 
 RECOMMENDED = addons_json["RECOMMENDED"]
-ADDONS = addons_json["ADDONS"]
+ADDONS = {c: e for c, e in addons_json["ADDONS"].items() if not c.startswith("_")}
 FILEARRAY = addons_json["FILEARRAY"]
 
 for e in FILEARRAY:
@@ -74,7 +74,23 @@ def download_targz(url: str, path: str):
     os.system(f"tar -xf {targz} -C {path}")
     os.remove(targz)
 
+def dependencies_rec(addon: dict, visited: set = None) -> list:
+    if visited is None:
+        visited = set()
+
+    if addon["name"] in visited:
+        return []
+    visited.add(addon["name"])
+
+    dependencies = []
+    if "dependencies" in addon.keys():
+        for dep in addon["dependencies"]:
+            dependencies += dependencies_rec(get_addons(dep), visited)
+
+    return dependencies + [addon]
+
 def download_addons(addons: list) -> bool:
+    addons = [e for addon in addons for e in dependencies_rec(addon)]
     required = list(set([file for addon in addons for file in addon["files"]]))
     required.sort()
 
@@ -112,8 +128,9 @@ def download_addons(addons: list) -> bool:
 def graphic_menu(stdscr: curses.window):
     curses.curs_set(0)
     stdscr.clear()
+    for y in range(curses.LINES - 1): # clear the vscode terminal (???)
+        stdscr.addstr(y, 0, " ")
     stdscr.refresh()
-
 
     checked = [False] * len(ALL_ADOONS)
 
@@ -182,7 +199,14 @@ def graphic_menu(stdscr: curses.window):
         for i, file in enumerate(element["files"]):
             e = get_file(file)
             stdscr.addstr(4 + i, 0, f"  {file}{' ' * (max(0, 15 - len(file)))} {domain(e['url'])}")
-        stdscr.addstr(5 + len(element["files"]), 0, "Press any key to continue")
+        offset = 5 + len(element["files"])
+        if "dependencies" in element.keys() and len(element["dependencies"]) > 0:
+            stdscr.addstr(offset, 0, "Dependencies:", curses.A_BOLD)
+            for i, dep in enumerate(element["dependencies"]):
+                stdscr.addstr(offset + 1 + i, 0, f"  {dep}")
+            offset += 2 + len(element["dependencies"])
+
+        stdscr.addstr(offset, 0, "Press any key to continue")
         stdscr.refresh()
         stdscr.getch()
 

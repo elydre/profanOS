@@ -18,6 +18,7 @@
 #include <stdarg.h>
 #include <unistd.h>
 #include <limits.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <errno.h>
 
@@ -25,27 +26,6 @@
 
 uint32_t g_wd_sid = SID_ROOT;
 char g_wd_path[PATH_MAX] = "/";
-
-int   opterr = 1, // if error message should be printed
-      optind = 1, // index into parent argv vector
-      optopt;     // character checked for validity
-char *optarg;     // argument associated with option
-
-int *__getoptind(void) {
-    return &optind;
-}
-
-int *__getopterr(void) {
-    return &opterr;
-}
-
-int *__getoptopt(void) {
-    return &optopt;
-}
-
-char **__getoptarg(void) {
-    return &optarg;
-}
 
 int access(const char *pathname, int mode) {
     // add the current working directory to the filename
@@ -311,6 +291,24 @@ char *getcwd(char *buf, size_t size) {
     return buf;
 }
 
+int getentropy(void *buffer, size_t length) {
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd < 0) {
+        errno = EIO;
+        return -1;
+    }
+
+    ssize_t r = read(fd, buffer, length);
+    close(fd);
+
+    if (r < 0) {
+        errno = EIO;
+        return -1;
+    }
+
+    return 0;
+}
+
 // without user system, we just return 0 for "root"
 
 gid_t getegid(void) {
@@ -351,63 +349,6 @@ char *getlogin(void) {
 
 int getlogin_r(char *a, size_t n) {
     return (PROFAN_FNI, 0);
-}
-
-int getopt(int nargc, char *const *nargv, const char *ostr) {
-    static char *place = "";
-    char *oli;
-
-    if (!*place) {
-        if (optind >= nargc || *(place = nargv[optind]) != '-') {
-            place = "";
-            return -1;
-        }
-
-        if (place[1] && *++place == '-' && place[1] == '\0') {
-            optind++;
-            place = "";
-            return -1;
-        }
-    }
-
-    if ((optopt = (int) *place++) == (int) ':' || !(oli = strchr(ostr, optopt))) {
-        if (optopt == (int) '-') {
-            place = "";
-            return -1;
-        }
-        if (!*place)
-            optind++;
-        if (opterr && *ostr != ':')
-            fprintf(stderr, "%s: invalid option -- '%c'\n",
-                    program_invocation_short_name, optopt);
-        return (int) '?';
-    }
-
-    if (*++oli != ':') {
-        optarg = NULL;
-        if (!*place)
-            optind++;
-        return optopt;
-    }
-
-    if (*place) {
-        optarg = place;
-    } else if (nargc <= ++optind) {
-        place = "";
-        if (*ostr == ':')
-            return (int) ':';
-        if (opterr)
-            fprintf(stderr, "%s: option requires an argument -- '%c'\n",
-                    program_invocation_short_name, optopt);
-        return (int) '?';
-    } else {
-        optarg = nargv[optind];
-    }
-
-    place = "";
-    optind++;
-
-    return optopt;
 }
 
 pid_t getpgid(pid_t a) {
@@ -657,8 +598,10 @@ int unlink(const char *filename) {
 
     // check if the file exists
     uint32_t parent_sid, elem = fu_path_to_sid(SID_ROOT, path);
-    if (!fu_is_file(elem)) {
-        errno = ENOENT;
+
+    if (fu_is_dir(elem) && fu_dir_get_size(elem) > 2) {
+        // the directory is not empty (only '.' and '..' allowed)
+        errno = ENOTEMPTY;
         free(path);
         return -1;
     }
