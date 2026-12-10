@@ -10,7 +10,7 @@
 \*****************************************************************************/
 
 #ifndef AHCI_MODULE_ID
-#define AHCI_MODULE_ID 8
+#define AHCI_MODULE_ID 9
 
 #include <stdint.h>
 

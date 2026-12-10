@@ -38,11 +38,11 @@ typedef uint32_t sid_t;
 #undef SID_ROOT
 #define SID_ROOT SID_FORMAT(0, 1)
 
-#undef SID_IS_NULL
-#define SID_IS_NULL(sid) (sid == SID_NULL)
-
 #undef SID_IS_SAME
 #define SID_IS_SAME(sid1, sid2) (sid1 == sid2)
+
+#undef SID_IS_NULL
+#define SID_IS_NULL(sid) SID_IS_SAME(sid, SID_NULL)
 
 #undef FS_MAX_DISKS
 #define FS_MAX_DISKS 256

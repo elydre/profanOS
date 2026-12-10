@@ -54,7 +54,7 @@ int fs_cnt_shrink_size(sid_t loca_sid, uint32_t to_shrink) {
             if (to_shrink == 0)
                 break;
 
-            fs_sector_note_free(core_sid + j);
+            fs_sector_note_free(core_sid + j, 1);
             core_count -= 1;
             to_shrink -= 1;
         }
@@ -66,7 +66,7 @@ int fs_cnt_shrink_size(sid_t loca_sid, uint32_t to_shrink) {
 
     // remove locator if empty
     if (to_shrink) {
-        fs_sector_note_free(loca_sid);
+        fs_sector_note_free(loca_sid, 1);
     } else if (interdisk_write(loca_sid, local_data, SECTOR_SIZE)) {
         sys_error("failed to write d%ds%d", SID_DISK(loca_sid), SID_SECTOR(loca_sid));
         return -1;

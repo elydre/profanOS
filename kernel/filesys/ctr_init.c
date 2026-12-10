@@ -26,7 +26,7 @@ sid_t fs_cnt_init(uint32_t device_id, const char *meta) {
     // get new sector for locator
     if (fs_sector_get_unused(device_id, 1, &loca_sid) != 1) {
         sys_warning("no more sectors in d%d", SID_DISK(main_sid));
-        fs_sector_note_free(main_sid);
+        fs_sector_note_free(main_sid, 1);
         return SID_NULL;
     }
 
@@ -57,8 +57,8 @@ sid_t fs_cnt_init(uint32_t device_id, const char *meta) {
     return main_sid;
 
     init_err:
-    fs_sector_note_free(main_sid);
-    fs_sector_note_free(loca_sid);
+    fs_sector_note_free(main_sid, 1);
+    fs_sector_note_free(loca_sid, 1);
     return SID_NULL;
 }
 

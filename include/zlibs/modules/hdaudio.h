@@ -11,7 +11,7 @@
 
 
 #ifndef HDAUDIO_ID
-#define HDAUDIO_ID 9
+#define HDAUDIO_ID 10
 
 #include <stdint.h>
 

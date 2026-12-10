@@ -39,14 +39,14 @@ char *dest_check_dir(const char *dst, const char *src, uint32_t src_sid, int for
 
     uint32_t sid = profan_path_resolve(dst);
 
-    if (IS_SID_NULL(sid)) { // destination does not exist
+    if (SID_IS_NULL(sid)) { // destination does not exist
         if (dst[0] != '/')
             return profan_path_join(profan_wd_path(), dst);
         else
             return strdup(dst);
     }
 
-    if (IS_SAME_SID(src_sid, sid)) {
+    if (SID_IS_SAME(src_sid, sid)) {
         fprintf(stderr, "mv: '%s' and '%s' are the same file\n", src, dst);
         return NULL;
     }
@@ -83,7 +83,7 @@ int is_a_subdir(uint32_t tofind, char *path) {
     // by comparing the inodes of the source and destination directories
 
     uint32_t dst_sid = profan_path_resolve(path);
-    if (IS_SAME_SID(tofind, dst_sid))
+    if (SID_IS_SAME(tofind, dst_sid))
         return 1;
 
     if (strcmp(path, "/") == 0)
@@ -107,7 +107,7 @@ int move_dir(uint32_t base, const char *src_path, const char *dest_path, int ver
     uint32_t *sids;
     char **names;
 
-    if (!IS_SID_NULL(profan_path_resolve(dest_path))) {
+    if (!SID_IS_NULL(profan_path_resolve(dest_path))) {
         fprintf(stderr, "mv: '%s': Destination already exists\n", dest_path);
         return 1;
     }
@@ -259,7 +259,7 @@ int main(int argc, char **argv) {
     const char *dst = carp_file_next();
 
     uint32_t src_sid = profan_path_resolve(src);
-    if (IS_SID_NULL(src_sid)) {
+    if (SID_IS_NULL(src_sid)) {
         fprintf(stderr, "mv: '%s': No such file or directory\n", src);
         return 1;
     }

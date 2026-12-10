@@ -22,8 +22,8 @@ int fs_cnt_delete(sid_t head_sid) {
 
     sid_t loca_sid = sector_data[SECTOR_SIZE / sizeof(uint32_t) - 1];
 
-    if (!SID_IS_NULL(loca_sid) && fs_sector_note_free(SID_RESTORE_DISK(loca_sid, head_sid)))
+    if (!SID_IS_NULL(loca_sid) && fs_sector_note_free(SID_RESTORE_DISK(loca_sid, head_sid), 1))
         return 1;
 
-    return fs_sector_note_free(head_sid);
+    return fs_sector_note_free(head_sid, 1);
 }
