@@ -24,23 +24,35 @@
 #include <fcntl.h>  // for flags
 #include <errno.h>
 
-#define PIPE_MAX     256
-#define PIPE_MAX_REF 12
+#define PIPE_BUF_SIZE 8192
+#define PIPE_MAX      256
+#define PIPE_MAX_REF  12
+
+#define PIPE_WAKEUP_ON_NONE  0
+#define PIPE_WAKEUP_ON_READ  1
+#define PIPE_WAKEUP_ON_WRITE 2
 
 typedef struct pipe_data_t {
-    uint32_t buffer_size;
-    void    *buf;
+    uint8_t *buf;
 
-    uint32_t current_size;
-    uint32_t rd_offset;
+    uint32_t buf_start;
+    uint32_t buf_end;
+    uint32_t buf_count;
 
-    int readers[PIPE_MAX_REF];
-    int writers[PIPE_MAX_REF];
+    int reader_count;
+    int writer_count;
+
+    int wakeupme[PIPE_MAX_REF + 1];
+    int wakeup_on;
 } pipe_data_t;
 
 pipe_data_t *open_pipes;
 
 #define MAX_FD ((int)(0x1000 / sizeof(fd_data_t)))
+
+#define PIPE_READABLE_BYTES(pipe) ((pipe)->buf_count)
+
+#define PIPE_WRITABLE_BYTES(pipe) (PIPE_BUF_SIZE - (pipe)->buf_count)
 
 static inline fd_data_t *fm_fd_to_data(int fd) {
     if (fd < 0 || fd >= MAX_FD)
@@ -70,27 +82,6 @@ static pipe_data_t *fm_get_free_pipe(void) {
     return NULL;
 }
 
-static int fm_pipe_push_reader(pipe_data_t *pipe, int pid) {
-    for (int i = 0; i < PIPE_MAX_REF; i++) {
-        if (pipe->readers[i] == -1) {
-            pipe->readers[i] = pid;
-            return 0;
-        }
-    }
-    return -1;
-}
-
-static int fm_pipe_push_writer(pipe_data_t *pipe, int pid) {
-    for (int i = 0; i < PIPE_MAX_REF; i++) {
-        if (pipe->writers[i] == -1) {
-            pipe->writers[i] = pid;
-            return 0;
-        }
-    }
-    return -1;
-}
-
-
 static int fm_close_data(fd_data_t *fd_data) {
     if (fd_data == NULL || fd_data->type == TYPE_FREE)
         return -EBADF;
@@ -101,39 +92,23 @@ static int fm_close_data(fd_data_t *fd_data) {
     else if (fd_data->type == TYPE_SOCK)
         socket_close_id_call(fd_data->sock_id);
 
-    else if (fd_data->type == TYPE_PPRD) {
+    else if (fd_data->type == TYPE_PPRD || fd_data->type == TYPE_PPWR) {
         pipe_data_t *pipe = fd_data->pipe;
-        int pid = process_get_pid();
 
-        for (int i = 0; i < PIPE_MAX_REF; i++) {
-            if (pipe->readers[i] != pid)
-                continue;
-            for (int j = i; j < PIPE_MAX_REF - 1; j++)
-                pipe->readers[j] = pipe->readers[j + 1];
-            pipe->readers[PIPE_MAX_REF - 1] = -1;
-            break;
+        if (fd_data->type == TYPE_PPRD)
+            pipe->reader_count--;
+        else
+            pipe->writer_count--;
+
+        if (pipe->wakeup_on != PIPE_WAKEUP_ON_NONE) {
+            for (int i = 0; pipe->wakeupme[i] != -1; i++) {
+                kprintf_serial("wakeup d %d\n", pipe->wakeupme[i]);
+                process_wakeup(pipe->wakeupme[i], 0);
+            }
+            pipe->wakeup_on = PIPE_WAKEUP_ON_NONE;
         }
 
-        if (pipe->readers[0] == -1 && pipe->writers[0] == -1) {
-            free(pipe->buf);
-            pipe->buf = NULL;
-        }
-    }
-
-    else if (fd_data->type == TYPE_PPWR) {
-        pipe_data_t *pipe = fd_data->pipe;
-        int pid = process_get_pid();
-
-        for (int i = 0; i < PIPE_MAX_REF; i++) {
-            if (pipe->writers[i] != pid)
-                continue;
-            for (int j = i; j < PIPE_MAX_REF - 1; j++)
-                pipe->writers[j] = pipe->writers[j + 1];
-            pipe->writers[PIPE_MAX_REF - 1] = -1;
-            break;
-        }
-
-        if (pipe->readers[0] == -1 && pipe->writers[0] == -1) {
+        if (pipe->reader_count == 0 && pipe->writer_count == 0) {
             free(pipe->buf);
             pipe->buf = NULL;
         }
@@ -234,19 +209,20 @@ int fm_reopen(int fd, const char *abs_path, int flags) {
         fd_data->offset = (flags & O_APPEND) ? fs_cnt_get_size(sid) : 0;
     } else if (kfu_is_dir(sid)) {
         fd_data->type = TYPE_DIR;
-        int len = str_len(abs_path);
-        fd_data->path = malloc(len + 1);
+        fd_data->path = malloc(str_len(abs_path) + 1);
         str_cpy(fd_data->path, abs_path);
     } else if (kfu_is_afft(sid)) {
-        fd_data->type = TYPE_AFFT;
-        fd_data->afft_id = kfu_afft_get_id(sid);
-        fd_data->offset = 0;
+        int afft_id = kfu_afft_get_id(sid);
 
-        if (fd_data->afft_id < 0) {
+        if (afft_id < 0) {
             fd_data->type = TYPE_FREE;
             sys_warning("[fm_reopen] Failed to get AFFT ID for %s", abs_path);
             return -EACCES;
         }
+
+        fd_data->type = TYPE_AFFT;
+        fd_data->afft_id = afft_id;
+        fd_data->offset = 0;
     } else {
         sys_warning("[fm_reopen] unknown file type for %s", abs_path);
         return -EACCES;
@@ -255,7 +231,7 @@ int fm_reopen(int fd, const char *abs_path, int flags) {
     return fd;
 }
 
-int fm_pread(int fd, void *buf, uint32_t size, int offset) {
+int fm_pread(int fd, uint8_t *buf, uint32_t size, int offset) {
     int read_count, sync = 0;
     uint32_t tmp;
 
@@ -263,6 +239,9 @@ int fm_pread(int fd, void *buf, uint32_t size, int offset) {
 
     if (fd_data == NULL)
         return -EBADF;
+
+    if (size == 0)
+        return 0;
 
     if (offset < 0) {
         offset = fd_data->offset;
@@ -301,30 +280,74 @@ int fm_pread(int fd, void *buf, uint32_t size, int offset) {
 
         case TYPE_PPRD:
             pipe_data_t *pipe = fd_data->pipe;
+
+            // kprintf_serial("pipe read (size = %d)\n", size);
+
             int pid = process_get_pid();
 
-            while (pipe->current_size <= pipe->rd_offset && pipe->writers[0] != -1) {
-                // fd_printf(2, "waiting for %d\n", pipe->writers[0]);
-                process_sleep(pid, 10);
-                for (int i = 0; i < PIPE_MAX_REF; i++) {
-                    if (pipe->writers[i] == -1 || process_info(pipe->writers[i], PROC_INFO_STATE, NULL) > 1)
-                        continue;
-                    for (int j = i; j < PIPE_MAX_REF - 1; j++)
-                        pipe->writers[j] = pipe->writers[j + 1];
-                    pipe->writers[PIPE_MAX_REF - 1] = -1;
-                    break;
+            uint32_t avariable;
+            read_count = 0;
+
+            while ((avariable = PIPE_READABLE_BYTES(pipe)) == 0) {
+                if (fd_data->flags & O_NONBLOCK) {
+                    kprintf_serial("pipe read nonblock\n");
+                    return 0;
                 }
+
+                if (pipe->writer_count == 0) {
+                    kprintf_serial("pipe read, no writers\n");
+                    return 0;
+                }
+
+                if (pipe->wakeup_on == PIPE_WAKEUP_ON_READ) {
+                    kprintf_serial("wakeup read makes no sense...\n");
+                    while (1);
+                } else if (pipe->wakeup_on == PIPE_WAKEUP_ON_WRITE) {
+                    int i;
+                    for (i = 0; pipe->wakeupme[i] != -1 && pipe->wakeupme[i] != pid && i < PIPE_MAX_REF; i++);
+                    if (i == PIPE_MAX_REF) {
+                        kprintf_serial("to mutch refs...\n");
+                        while (1);
+                    }
+                    if (pipe->wakeupme[i] == -1) {
+                        pipe->wakeupme[i] = pid;
+                        pipe->wakeupme[i + 1] = -1;
+                    }
+                } else {
+                    pipe->wakeup_on = PIPE_WAKEUP_ON_WRITE;
+                    pipe->wakeupme[0] = pid;
+                    pipe->wakeupme[1] = -1;
+                }
+
+                kprintf_serial("sleep r %d\n", pid);
+                process_sleep(pid, 10000); // (uint32_t) -1);
             }
 
-            if (pipe->current_size <= pipe->rd_offset)
-                return 0;
+            if (avariable > size) {
+                avariable = size;
+            }
 
-            read_count = pipe->current_size - pipe->rd_offset;
-            if (read_count > (int) size)
-                read_count = size;
+            pipe->buf_count -= avariable;
 
-            mem_copy(buf, pipe->buf + pipe->rd_offset, read_count);
-            pipe->rd_offset += read_count;
+            uint32_t i;
+            for (i = pipe->buf_start; avariable; avariable--) {
+                buf[read_count++] = pipe->buf[i++];
+                if (i == PIPE_BUF_SIZE)
+                    i = 0;
+            }
+
+            pipe->buf_start = i;
+
+            // kprintf_serial("pipe read -> %d\n", read_count);
+
+            if (pipe->wakeup_on == PIPE_WAKEUP_ON_READ) {
+                for (int i = 0; pipe->wakeupme[i] != -1; i++) {
+                    kprintf_serial("wakeup r %d\n", pipe->wakeupme[i]);
+                    process_wakeup(pipe->wakeupme[i], 0);
+                }
+                pipe->wakeup_on = PIPE_WAKEUP_ON_NONE;
+            }
+
             break;
 
         default:
@@ -337,13 +360,16 @@ int fm_pread(int fd, void *buf, uint32_t size, int offset) {
     return read_count;
 }
 
-int fm_pwrite(int fd, void *buf, uint32_t size, int offset) {
+int fm_pwrite(int fd, uint8_t *buf, uint32_t size, int offset) {
     int write_count, sync = 0;
 
     fd_data_t *fd_data = fm_fd_to_data(fd);
 
     if (fd_data == NULL)
         return -EBADF;
+
+    if (size == 0)
+        return 0;
 
     if (offset < 0) {
         offset = fd_data->offset;
@@ -379,22 +405,77 @@ int fm_pwrite(int fd, void *buf, uint32_t size, int offset) {
 
         case TYPE_PPWR:
             pipe_data_t *pipe = fd_data->pipe;
+            uint32_t avariable;
+            int pid = process_get_pid();
+            write_count = 0;
+            // kprintf_serial("pipe write %d\n", size);
 
-            uint32_t new_size = pipe->current_size + size;
+            do {
+                while ((avariable = PIPE_WRITABLE_BYTES(pipe)) == 0) {
+                    if (pipe->reader_count == 0) {
+                        // TODO: send SIGPIPE
+                        kprintf_serial("EPIPE\n");
+                        return -EPIPE;
+                    }
 
-            if (new_size > pipe->buffer_size) {
-                void *tmp = realloc(pipe->buf, new_size);
-                if (tmp == NULL)
-                    return -ENOMEM;
-                pipe->buf = tmp;
-                pipe->buffer_size = new_size;
+                    if (fd_data->flags & O_NONBLOCK) {
+                        kprintf_serial("pipe write -> %d (nonblock)\n", write_count);
+                        goto end_pipe;
+                    }
+
+                    if (pipe->wakeup_on == PIPE_WAKEUP_ON_WRITE) {
+                        kprintf_serial("wakeup write makes no sense (enfin si)...\n"); // TODO
+                        while (1);
+                    } else if (pipe->wakeup_on == PIPE_WAKEUP_ON_READ) {
+                        int i;
+                        for (i = 0; pipe->wakeupme[i] != -1 && pipe->wakeupme[i] != pid && i < PIPE_MAX_REF; i++);
+                        if (i == PIPE_MAX_REF) {
+                            kprintf_serial("to mutch refs...\n");
+                            while (1);
+                        }
+                        if (pipe->wakeupme[i] == -1) {
+                            pipe->wakeupme[i] = pid;
+                            pipe->wakeupme[i + 1] = -1;
+                        }
+                    } else {
+                        pipe->wakeup_on = PIPE_WAKEUP_ON_READ;
+                        pipe->wakeupme[0] = pid;
+                        pipe->wakeupme[1] = -1;
+                    }
+
+                    kprintf_serial("sleep w %d\n", pid);
+                    process_sleep(pid, 10000); // (uint32_t) -1);
+                }
+
+                if (avariable > size - write_count) {
+                    avariable = size - write_count;
+                }
+
+                pipe->buf_count += avariable;
+
+                uint32_t i;
+                for (i = pipe->buf_end; avariable; avariable--) {
+                    pipe->buf[i++] = buf[write_count++];
+                    if (i == PIPE_BUF_SIZE)
+                        i = 0;
+                }
+
+                pipe->buf_end = i;
+
+            } while (write_count < (int) size);
+
+            // kprintf_serial("pipe write -> %d\n", write_count);
+            end_pipe:
+
+            if (pipe->wakeup_on == PIPE_WAKEUP_ON_WRITE) {
+                for (int i = 0; pipe->wakeupme[i] != -1; i++) {
+                    kprintf_serial("wakeup w %d\n", pipe->wakeupme[i]);
+                    process_wakeup(pipe->wakeupme[i], 0);
+                }
+                pipe->wakeup_on = PIPE_WAKEUP_ON_NONE;
             }
 
-            mem_copy(pipe->buf + pipe->current_size, buf, size);
-            pipe->current_size += size;
-            write_count = size;
             break;
-
         default:
             return -EBADF;
     }
@@ -478,12 +559,12 @@ int fm_dup2(int fd, int new_fd) {
             break;
 
         case TYPE_PPRD:
-            fm_pipe_push_reader(fd_data->pipe, process_get_pid());
+            fd_data->pipe->reader_count++;
             new_data->pipe = fd_data->pipe;
             break;
 
         case TYPE_PPWR:
-            fm_pipe_push_writer(fd_data->pipe, process_get_pid());
+            fd_data->pipe->writer_count++;
             new_data->pipe = fd_data->pipe;
             break;
 
@@ -511,22 +592,19 @@ int fm_pipe(int fd[2]) {
     if (pipe == NULL)
         return -EMFILE;
 
-    pipe->buf = calloc(0x1000);
+    pipe->buf = calloc(PIPE_BUF_SIZE);
     if (pipe->buf == NULL)
         return -ENOMEM;
 
-    pipe->buffer_size = 0x1000;
-    pipe->current_size = 0;
-    pipe->rd_offset = 0;
+    pipe->buf_start = 0;
+    pipe->buf_end = 0;
+    pipe->buf_count = 0;
 
-    for (int i = 0; i < PIPE_MAX_REF; i++) {
-        pipe->readers[i] = -1;
-        pipe->writers[i] = -1;
-    }
+    pipe->writer_count = 1;
+    pipe->reader_count = 1;
 
-    int pid = process_get_pid();
-    pipe->readers[0] = pid;
-    pipe->writers[0] = pid;
+    pipe->wakeupme[0] = -1;
+    pipe->wakeup_on = PIPE_WAKEUP_ON_NONE;
 
     fd_data[0] = fm_get_free_fd(&fd[0]);
     if (fd_data[0] == NULL)
@@ -642,11 +720,11 @@ int fm_declare_child(int pid) {
         if (!fd_data)
             continue;
 
-        if (fd_data->type == TYPE_PPRD && fm_pipe_push_reader(fd_data->pipe, pid) < 0)
-            return -1;
+        if (fd_data->type == TYPE_PPRD)
+            fd_data->pipe->reader_count++;
 
-        if (fd_data->type == TYPE_PPWR && fm_pipe_push_writer(fd_data->pipe, pid) < 0)
-            return -1;
+        if (fd_data->type == TYPE_PPWR)
+            fd_data->pipe->writer_count++;
 
         if (fd_data->type == TYPE_SOCK)
             socket_inc_ref_call(fd_data->sock_id);
@@ -664,7 +742,17 @@ int fm_get_fd_rw(int fd) {
             return socket_get_rw_call(data->sock_id);
         case TYPE_FILE:
             return FM_READ | FM_WRITE;
-        // TODO PF4 IMPLEMENT PIPES AND OTHERS
+        case TYPE_PPRD:
+            return PIPE_READABLE_BYTES(data->pipe) ? FM_READ : 0;
+        case TYPE_PPWR:
+            return PIPE_WRITABLE_BYTES(data->pipe) ? FM_WRITE : 0;
+        case TYPE_DIR:
+            return 0; // ?
+        /*case TYPE_AFFT:
+            if (data->afft_id >= AFFT_MAX)
+                return -1;
+            return (g_afft_funcs[data->afft_id].read  ? FM_READ  : 0 |
+                    g_afft_funcs[data->afft_id].write ? FM_WRITE : 0);*/
         default:
             return -1;
     }
