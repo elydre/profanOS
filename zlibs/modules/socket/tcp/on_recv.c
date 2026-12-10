@@ -20,7 +20,14 @@ void socket_on_recv_tcp(uint32_t src_ip, uint32_t dest_ip, uint8_t *data, int da
     tcp_packet_t packet;
 
     if (data_len < 20)
-        return ;
+        return;
+
+    int header_len = (data[12] >> 4) * 4;
+    if (header_len < 20 || header_len > data_len)
+        return;
+
+    if (tcp_checksum(data, data_len, src_ip, dest_ip) != 0)
+        return;
 
     packet.ip_src = src_ip;
     packet.ip_dest = dest_ip;
@@ -56,13 +63,9 @@ void socket_on_recv_tcp(uint32_t src_ip, uint32_t dest_ip, uint8_t *data, int da
     packet.urgent_ptr  = data[18] << 8;
     packet.urgent_ptr |= data[19];
 
-    packet.option = packet.data_offset > 5 ? &data[20] : NULL;
-    packet.data = &data[packet.data_offset * 4];
-    packet.data_len = data_len - packet.data_offset * 4;
-    if (!packet.data_len)
-        packet.data = NULL;
-
-    // !TODO: check checksum check
+    packet.option = header_len > 20 ? &data[20] : NULL;
+    packet.data_len = data_len - header_len;
+    packet.data = packet.data_len > 0 ? &data[header_len] : NULL;
 
     tcp_t *server_sock = NULL;
     tcp_t *client_sock = NULL;

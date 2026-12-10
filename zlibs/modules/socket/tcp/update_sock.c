@@ -34,7 +34,7 @@ void tcp_on_packet_recv(tcp_t *sock, tcp_packet_t *packet) {
             }
             else if (packet->flags & TCP_FLAG_RST) {
                 sock->state = TCP_STATE_CLOSED;
-                return ;
+                return;
             }
             break;
         case TCP_STATE_OPEN:

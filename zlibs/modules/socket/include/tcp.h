@@ -110,6 +110,8 @@ void tcp_on_packet_recv(tcp_t *sock, tcp_packet_t *packet);
 void socket_on_recv_tcp(uint32_t src_ip, uint32_t dest_ip, uint8_t *data, int data_len);
 void socket_tcp_tick(socket_t *sock_ptr);
 
+uint16_t tcp_checksum(void *data, int len, uint32_t ip_src, uint32_t ip_dest);
+
 void tcp_send_syn(tcp_t *sock);
 void tcp_send_data(tcp_t *sock);
 void tcp_send_ack(tcp_t *sock);

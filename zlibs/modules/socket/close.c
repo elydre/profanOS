@@ -17,7 +17,7 @@ void socket_close(socket_t *sock) {
     if (sock->ref_count == 0) {
         protocol_t *prot = socket_find_protocol(sock->type);
         if (!prot || !prot->shutdown)
-            return ;
+            return;
         prot->shutdown(sock, SHUT_RDWR);
     }
 }

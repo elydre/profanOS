@@ -14,7 +14,7 @@
 
 // build settings
 
-#define KERNEL_VERSION  "1.3.4"
+#define KERNEL_VERSION  "1.3.5"
 #define KERNEL_EDITING  "generic"
 
 #define PROCESS_MAX     200         // max process count
@@ -47,13 +47,14 @@ uint32_t sys_get_kernel_time(void);
 
 void kernel_exit_current(void);
 
-extern char sys_safe_buffer[256];
 int sys_set_reporter(int (*reporter)(char *));
 
 void sys_reboot(void);
 void sys_shutdown(void);
 int  sys_power(int action);
 void sys_nothing_todo(void);
+
+int sys_log(char *msg, ...);
 
 void sys_warning(char *msg, ...);
 void sys_error(char *msg, ...);

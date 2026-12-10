@@ -14,16 +14,16 @@
 
 static void respond(arp_packet_t *packet) {
     if (packet->htype != 1 || packet->ptype != 0x0800)
-        return ;
+        return;
     if (packet->plen != 4 || packet->hlen != 6)
-        return ;
+        return;
     if (packet->op != 1)
-        return ;
+        return;
 
     eth_info_t info;
     eth_get_info(0, &info);
     if (info.ip != packet->t_paddr)
-        return ;
+        return;
 
     uint8_t response[6 + 6 + 2 + 28];
     mem_copy(response, packet->s_haddr, 6);
@@ -57,7 +57,7 @@ static void respond(arp_packet_t *packet) {
 
 void socket_on_recv_arp(int len, uint8_t *packet) {
     if (len < 28)
-        return ;
+        return;
     arp_packet_t arp;
 
     arp.htype = (((uint16_t)packet[0]) << 8) | (packet[1]);

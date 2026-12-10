@@ -13,6 +13,7 @@
 #include <kernel/butterfly.h>
 #include <kernel/process.h>
 #include <kernel/tinyelf.h>
+#include <drivers/pci.h>
 #include <cpu/timer.h>
 #include <cpu/ports.h>
 #include <gui/gnrtx.h>
@@ -56,7 +57,7 @@ char *interrupts[] = {
 void kernel_exit_current(void) {
     uint32_t pid_list[PROCESS_MAX]; // it's a define
     int pid_list_len = process_list_all(pid_list, PROCESS_MAX);
-    uint32_t pid, state;
+    uint32_t pid;
 
     // sort by pid
     for (int i = 0; i < pid_list_len; i++) {
@@ -71,9 +72,9 @@ void kernel_exit_current(void) {
 
     for (int i = pid_list_len - 1; i >= 0; i--) {
         pid = pid_list[i];
-        if (pid < 2) continue;
-        state = process_get_state(pid);
-        if (state == PROC_STATE_INQ || state == PROC_STATE_SLP) {
+        if (pid < 3)
+            return;
+        if (process_get_state(pid) > PROC_STATE_ZMB) {
             process_kill(pid, 143);
             return;
         }
@@ -108,15 +109,55 @@ void sys_entry_kernel(void) {
     asm volatile("sti");
 }
 
+void handle_pending_msi(void) {
+    int msi_queue_len = 0;
+    for (int i = 0; i < 5; i++) {
+        if (msi_queue[i].intno == -1)
+            break;
+        msi_queue_len++;
+    }
+
+    while (msi_queue_len > 0) {
+        for (int i = msi_queue_len - 1; i >= 0; i--) {
+            interrupt_handler_t handler = interrupt_handlers[msi_queue[i].intno];
+
+            if (handler != NULL)
+                handler(&msi_queue[i].r);
+
+            lapic_eoi();
+            msi_queue[i].intno = -1;
+        }
+
+        asm volatile("cli");
+        msi_queue_len = 0;
+        for (int i = 0; i < 5; i++) {
+            if (msi_queue[i].intno == -1)
+                continue;
+            kprintf("Moved interrupt %d from queue index %d to %d\n", msi_queue[i].intno, i, msi_queue_len);
+            if (i != msi_queue_len) {
+                mem_copy(&msi_queue[msi_queue_len].r, &msi_queue[i].r, sizeof(registers_t));
+                msi_queue[msi_queue_len].intno = msi_queue[i].intno;
+                msi_queue[i].intno = -1;
+            }
+            msi_queue_len++;
+        }
+        asm volatile("sti");
+    }
+}
+
 void sys_exit_kernel(int restore_pic) {
+    if (!IN_KERNEL)
+        sys_fatal("Already in user mode");
+
+    if (msi_queue[0].intno != -1)
+        handle_pending_msi();
+
+    schedule_if_needed();
+
     asm volatile("cli");
 
     if (!IN_KERNEL)
         sys_fatal("Already in user mode");
-
-    schedule_if_needed();
-
-    IN_KERNEL = 0;
 
     g_in_kernel_total += TIMER_TICKS - g_last_entry;
 
@@ -125,12 +166,15 @@ void sys_exit_kernel(int restore_pic) {
     port_write8(0xA1, 0x00);
 
     // restore pic if needed
-    if (restore_pic) {
-        if (restore_pic > 40)
+    if (IRQ_IS_MSI(restore_pic)) {
+        lapic_eoi();
+    } else if (restore_pic != -1) {
+        if (restore_pic >= 40)
             port_write8(0xA0, 0x20);
         port_write8(0x20, 0x20);
     }
 
+    IN_KERNEL = 0;
     asm volatile("sti");
 }
 
@@ -138,13 +182,40 @@ uint32_t sys_get_kernel_time(void) {
     return g_in_kernel_total + (TIMER_TICKS - g_last_entry);
 }
 
+/****************************
+ *                         *
+ *  log message functions  *
+ *                         *
+****************************/
+
+uint32_t g_log_sid = SID_NULL;
+
+int sys_log(char *msg, ...) {
+    char buffer[256];
+
+    if (!kfu_is_file(g_log_sid))
+        return 1;
+
+    va_list args;
+    va_start(args, msg);
+
+    uint32_t len = kprintf_va2buf(buffer, msg, args);
+
+    va_end(args);
+
+    uint32_t old_size = fs_cnt_get_size(g_log_sid);
+
+    if (fs_cnt_set_size(g_log_sid, old_size + len))
+        return 1;
+
+    return fs_cnt_write(g_log_sid, buffer, old_size, len);
+}
+
 /********************************
  *                             *
  *  error reporting functions  *
  *                             *
 ********************************/
-
-char sys_safe_buffer[256];
 
 int sys_default_reporter(char *msg) {
     kprint(msg);
@@ -187,34 +258,36 @@ void sys_report(char *msg) {
 
 void sys_warning(char *msg, ...) {
     RECURSIVE_COUNT++;
+    char buffer[256];
 
     va_list args;
     va_start(args, msg);
 
-    str_cpy(sys_safe_buffer, "\e[33mWARNING: \e[93m");
-    kprintf_va2buf(sys_safe_buffer + 19, msg, args);
-    str_cat(sys_safe_buffer, "\e[0m\n");
+    str_cpy(buffer, "\e[33mWARNING: \e[93m");
+    kprintf_va2buf(buffer + 19, msg, args);
+    str_cat(buffer, "\e[0m\n");
 
     va_end(args);
-    sys_report(sys_safe_buffer);
+    sys_report(buffer);
 
     RECURSIVE_COUNT--;
 }
 
 void sys_error(char *msg, ...) {
     RECURSIVE_COUNT++;
+    char buffer[256];
 
     int current_pid = process_get_pid();
 
     va_list args;
     va_start(args, msg);
 
-    str_cpy(sys_safe_buffer, "\e[31mERROR: \e[91m");
-    kprintf_va2buf(sys_safe_buffer + 17, msg, args);
-    str_cat(sys_safe_buffer, "\e[0m\n");
+    str_cpy(buffer, "\e[31mERROR: \e[91m");
+    kprintf_va2buf(buffer + 17, msg, args);
+    str_cat(buffer, "\e[0m\n");
 
     va_end(args);
-    sys_report(sys_safe_buffer);
+    sys_report(buffer);
 
     RECURSIVE_COUNT--;
 
@@ -324,9 +397,6 @@ static int init_fpu(void) {
 }
 
 static int write_kernel_version(void) {
-    if (IS_SID_NULL(kfu_dir_create(0, "/sys", "kernel")))
-        return 1;
-
     uint32_t sid = kfu_file_create("/sys/kernel", "version.txt");
 
     if (IS_SID_NULL(sid))
@@ -347,6 +417,16 @@ static int write_kernel_version(void) {
 int sys_init(void) {
     // setup floating point unit
     init_fpu();
+
+    // create /sys/kernel directory
+    if (IS_SID_NULL(kfu_dir_create(0, "/sys", "kernel")))
+        return 1;
+
+    // create the kernel log file
+    g_log_sid = kfu_file_create("/sys/kernel", "logs.txt");
+
+    if (IS_SID_NULL(g_log_sid))
+        return 1;
 
     // write the kernel version in the filesystem
     write_kernel_version();

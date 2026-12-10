@@ -165,3 +165,10 @@ char *inet_ntoa(struct in_addr in) {
     snprintf(buf, sizeof(buf), "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
     return buf;
 }
+
+in_addr_t inet_addr(const char *p) {
+    struct in_addr a;
+    if (!inet_aton(p, &a))
+        return -1;
+    return a.s_addr;
+}

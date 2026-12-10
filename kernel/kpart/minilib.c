@@ -290,14 +290,18 @@ void kinput(char *buffer, int size) {
     kprint("\e[?25h");
 }
 
-void kprintf_va2buf(char *char_buffer, const char *fmt, va_list args) {
-    int output, buffer_i, i;
-    output = buffer_i = i = 0;
-    char s[12];
+uint32_t kprintf_va2buf(char *output_buffer, const char *fmt, va_list args) {
+    static char str_buffer[256];
+    static char s[12];
 
-    if ((uint32_t) char_buffer < 2) {
-        output = (int) char_buffer + 1;
-        char_buffer = sys_safe_buffer;
+    uint32_t buffer_i;
+    int output, i;
+
+    output = buffer_i = i = 0;
+
+    if ((uint32_t) output_buffer < 2) {
+        output = (int) output_buffer + 1;
+        output_buffer = str_buffer;
     }
 
     while (fmt[i]) {
@@ -306,45 +310,52 @@ void kprintf_va2buf(char *char_buffer, const char *fmt, va_list args) {
             if (fmt[i] == 's') {
                 char *tmp = va_arg(args, char *);
                 for (int j = 0; tmp[j]; j++) {
-                    char_buffer[buffer_i] = tmp[j];
+                    output_buffer[buffer_i] = tmp[j];
                     buffer_i++;
                 }
             } else if (fmt[i] == 'c') {
-                char_buffer[buffer_i] = va_arg(args, int);
+                output_buffer[buffer_i] = va_arg(args, int);
                 buffer_i++;
             } else if (fmt[i] == 'd') {
                 int2str(va_arg(args, int), s);
                 for (int j = 0; s[j]; j++) {
-                    char_buffer[buffer_i] = s[j];
+                    output_buffer[buffer_i] = s[j];
                     buffer_i++;
                 }
-            } else if (fmt[i] == 'x') {
+            } else if (fmt[i] == 'x' || fmt[i] == 'p') {
                 hex2str(va_arg(args, int), s);
                 for (int j = 0; s[j]; j++) {
-                    char_buffer[buffer_i] = s[j];
+                    output_buffer[buffer_i] = s[j];
                     buffer_i++;
                 }
             } else if (fmt[i] == '%') {
-                char_buffer[buffer_i] = '%';
+                output_buffer[buffer_i] = '%';
                 buffer_i++;
             }
         } else {
-            char_buffer[buffer_i] = fmt[i];
+            output_buffer[buffer_i] = fmt[i];
             buffer_i++;
         }
         i++;
     }
-    char_buffer[buffer_i] = '\0';
+    output_buffer[buffer_i] = '\0';
+
     if (output == 1) {
-        kprint(char_buffer);
+        kprint(output_buffer);
     } else if (output == 2) {
-        serial_write(SERIAL_PORT_A, char_buffer, buffer_i);
+        serial_write(SERIAL_PORT_A, output_buffer, buffer_i);
     }
+
+    return buffer_i;
 }
 
-void kprintf_buf(char *char_buffer, const char *fmt, ...) {
+uint32_t kprintf_buf(char *output_buffer, const char *fmt, ...) {
+    uint32_t ret;
     va_list args;
+
     va_start(args, fmt);
-    kprintf_va2buf(char_buffer, fmt, args);
+    ret = kprintf_va2buf(output_buffer, fmt, args);
     va_end(args);
+
+    return ret;
 }

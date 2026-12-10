@@ -39,7 +39,7 @@ static void close_self(mlw_tcp_t *inst) {
 
 void I_mlw_tcp_update(mlw_tcp_t *inst) {
     if (!inst || !inst->eth_id  || !inst->is_open)
-        return ;
+        return;
     while (1) {
         void *whole = NULL;
         tcp_recv_info_t info;
