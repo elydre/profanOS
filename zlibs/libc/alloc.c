@@ -305,11 +305,12 @@ void *realloc(void *mem, size_t new_size) {
 void free(void *mem) {
     if (mem == NULL)
         return;
+
     switch (buddy_safe_free(g_buddy, mem, SIZE_MAX)) {
         case BUDDY_SAFE_FREE_SUCCESS:
             if (g_debug)
                 register_free(mem);
-            break;
+            return;
         case BUDDY_SAFE_FREE_INVALID_ADDRESS:
             fprintf(stderr, "free(%p): invalid pointer\n", mem);
             break;
@@ -320,4 +321,7 @@ void free(void *mem) {
             fprintf(stderr, "free(%p): internal error\n", mem);
             break;
     }
+
+    if (g_debug)
+        profan_print_trace();
 }
