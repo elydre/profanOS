@@ -182,8 +182,13 @@ int fclose(FILE *stream) {
 }
 
 int fflush(FILE *stream) {
-    if (stream == NULL)
-        return EOF;
+    if (stream == NULL) {
+        // TODO: fflush stream created by fopen
+        if (stdin)  fflush(stdin);
+        if (stdout) fflush(stdout);
+        if (stderr) fflush(stderr);
+        return 0;
+    }
 
     // fflush also sync the file position
     if (stream->buffer_size <= 0) {
