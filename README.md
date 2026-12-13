@@ -8,12 +8,11 @@
 ![wave](https://elydre.github.io/img/profan.svg)
 
 The profan Operating System is an independent OS developed from scratch.
-It is characterized by its ring0-only preemptive modular multitasking
-minimalist kernel and colorful-looking command line-based user interface.
+It is characterized by its preemptive modular kernel and colorful command line.
 [Test it from your browser](https://elydre.github.io/profan)
 without installing anything.
 
-You can find a progress roadmap in [github projet](https://github.com/users/elydre/projects/7),
+You can find a progress roadmap in [github project](https://github.com/users/elydre/projects/7),
 a [monthly updates](https://github.com/elydre/profanOS/discussions/categories/retrospective) and
 the [wiki](https://github.com/elydre/profanOS/wiki) for documentation.
 
@@ -49,12 +48,13 @@ make help
 ```
 
 Each time the disk is modified you must force its reconstruction with `make disk`.
-The main ports (more information in the [ports](#Major ports - Addons) section) are not included
+The main ports (more information in the [ports](#Major-ports) section) are not included
 in the repo source code but are easily downloadable with `make addons disk`.
 
 ### Automated build
 
-You can download the build images from the [latest release](https://github.com/elydre/profanOS/releases/tag/latest)
+You can download the build images from the
+[latest release](https://github.com/elydre/profanOS/releases/tag/latest)
 or the repo [profanOS-build](https://github.com/esolangs/profanOS-build).
 
 ```bash
@@ -70,7 +70,8 @@ emulator [here](https://elydre.github.io/profan).
 
 ## First look
 
-When starting profanOS, you will be greeted by the [Olivine](https://github.com/elydre/profanOS/wiki/olivine) shell, a language similar to bash.
+When starting profanOS, you will be greeted by the
+[Olivine](https://github.com/elydre/profanOS/wiki/olivine) shell, a language similar to bash.
 You can then run the `help` command to see a list of useful commands.
 
 ![banner](https://elydre.github.io/img/profan/banner2.png)
@@ -82,7 +83,7 @@ You can then run the `help` command to see a list of useful commands.
 
 ### Overview
 
-The **profanOS kernel** is the core of the operating system. It is extremely minimalist and
+The **profan kernel** is the core of the operating system. It is extremely minimalist and
 provides only the essential features required to run a multitasking OS. Everything
 non-essential is kept outside of the kernel and implemented as modules.
 
@@ -104,30 +105,30 @@ layers, or low-level libraries.
 
 **Main modules**:
 
-- unix file descriptors interface
-- ATA and AHCI disk driver
-- profan filesystem extansion
+- unix interface (pipe, socket...)
+- disk drivers (ATA, AHCI)
+- network drivers (e1000, rtl8168)
+- profan filesystem extension
 - intel HDA audio driver
-- panda terminal emulator
 
 ## The userspace
 
 ### Programing languages
 
-The kernel and userspace are developed mainly in C. The Olivine Shell (see the
-[language documentation](https://github.com/elydre/profanOS/wiki/olivine)) is the main shell language.
-You can also use python3, posix-sh, lua, perl, sulfur, and C languages to create your
-own programs.
+The kernel and userspace are developed in C. The Olivine Shell (see the
+[language documentation](https://github.com/elydre/profanOS/wiki/olivine)) is the main
+shell language. You can also use python3, lua, perl, and C++ languages to create
+your own programs.
 
 If you prefer a bash like rather than Olivine, you can use the `dash` port which is
 POSIX compliant and often used as `/bin/sh` in linux systems.
 
-### Major ports - Addons
+### Major ports
 
 - [python](https://www.python.org/) Python 3.11 interpreter
 - [dash](https://github.com/elydre/dash-profan) POSIX compliant shell
-- [tcc](https://bellard.org/tcc/) Small and fast C compiler
-- [GNU make](https://www.gnu.org/software/make/) Makefile interpreter
+- [gcc-11](https://gcc.gnu.org/) GNU C compiler
+- [curl](https://curl.se/tiny/) Command-line request tool
 - [doom](https://github.com/ozkl/doomgeneric) Raycasting first person shooter
 
 All the ports are available with the command `make addons`.
@@ -135,19 +136,7 @@ A lot of programs are compiled from [this repo](https://github.com/elydre/libatr
 you can also find a list of stuff tested in profanOS
 [here](https://github.com/stars/elydre/lists/compile-in-profan).
 
-### Libraries
-
-Libraries are loaded from file system and are dynamically linked to executables using
-`deluge` (profan dynamic linker).
-
-Here is a list of the main libraries and kernel modules:
-
-- **libc** - standard C library
-- **libpf** - extra stuff like [libtsi](https://github.com/elydre/profanOS/wiki/lib_tsi)
-- **libm** - math library *(port)*
-- **libSDL2** - Simple DirectMedia Layer 2 *(port)*
-
-Find all the libraries available on the [wiki](https://github.com/elydre/profanOS/wiki/Dev-Links).
+Once inside profanOS, ports can be installed using the `stp` package manager.
 
 ## Real-Hardware
 
@@ -171,7 +160,7 @@ the installation script `tools/install.sh` or any other image flasher.
 
 ### Install on internal disk
 
-This method is dangerous and will cause the complete erasure of your machine's disk.
+This method is dangerous and will cause the complete erasure of your machine's disk!
 Please make a backup of your data and be sure of what you are doing.
 
 - Activate the legacy bios in the bios settings (if not already done)
@@ -181,7 +170,7 @@ Please make a backup of your data and be sure of what you are doing.
 
 ```sh
 # replace sdX with the disk to flash
-sudo sh install.sh /dev/sdX profanOS.iso
+sudo sh tools/install.sh /dev/sdX profanOS.iso
 ```
 
 - Reboot on the internal disk
@@ -209,7 +198,7 @@ Contact me on my discord [server](https://discord.gg/PFbymQ3d97) or in PM `@pf4`
 ### Source & Acknowledgment
 
 - **[os tutorial](https://github.com/cfenollosa/os-tutorial) for the original tutorial**
-- [@Sarah](https://github.com/Sarenard) for all the help and ideas
+- **[@Sarah](https://github.com/Sarenard) for all the help and ideas**
 - [@copy](https://github.com/copy/v86) for the v86 online emulator and floppy build
 - [@spaskalev](https://github.com/spaskalev/buddy_alloc) for the buddy allocator
 - [osdev wiki](https://wiki.osdev.org/) for documentation made by the community
