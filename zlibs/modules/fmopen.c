@@ -97,10 +97,8 @@ static int fm_close_data(fd_data_t *fd_data) {
             pipe->writer_count--;
 
         if (pipe->wakeup_on != PIPE_WAKEUP_ON_NONE) {
-            for (int i = 0; pipe->wakeupme[i] != -1; i++) {
-                kprintf_serial("wakeup d %d\n", pipe->wakeupme[i]);
+            for (int i = 0; pipe->wakeupme[i] != -1; i++)
                 process_wakeup(pipe->wakeupme[i], 0);
-            }
             pipe->wakeup_on = PIPE_WAKEUP_ON_NONE;
         }
 
@@ -276,47 +274,43 @@ int fm_pread(int fd, uint8_t *buf, uint32_t size, int offset) {
 
         case TYPE_PPRD:
             pipe_data_t *pipe = fd_data->pipe;
-
-            // kprintf_serial("pipe read (size = %d)\n", size);
-
-            int pid = process_get_pid();
-
             uint32_t avariable;
             read_count = 0;
 
-            while (pipe->buf_count == 0) {
-                if (fd_data->flags & O_NONBLOCK) {
-                    kprintf_serial("pipe read nonblock\n");
-                    return 0;
-                }
+            int pid = process_get_pid();
 
-                if (pipe->writer_count == 0) {
-                    kprintf_serial("pipe read, no writers\n");
+            while (pipe->buf_count == 0) {
+                if (fd_data->flags & O_NONBLOCK)
                     return 0;
-                }
+
+                if (pipe->writer_count == 0)
+                    return 0;
 
                 if (pipe->wakeup_on == PIPE_WAKEUP_ON_READ) {
-                    kprintf_serial("wakeup read makes no sense...\n");
-                    while (1);
+                    // should not happen ?
+                    for (int i = 0; pipe->wakeupme[i] != -1; i++)
+                        process_wakeup(pipe->wakeupme[i], 0);
+                    goto first_wakeup_write;
                 } else if (pipe->wakeup_on == PIPE_WAKEUP_ON_WRITE) {
-                    int i;
-                    for (i = 0; pipe->wakeupme[i] != -1 && pipe->wakeupme[i] != pid && i < PIPE_MAX_REF; i++);
+                    int i = 0;
+                    while (pipe->wakeupme[i] != -1 && pipe->wakeupme[i] != pid && i < PIPE_MAX_REF)
+                        i++;
                     if (i == PIPE_MAX_REF) {
-                        kprintf_serial("to mutch refs...\n");
-                        while (1);
+                        process_sleep(pid, 10); // basic sleep
+                        continue;
                     }
                     if (pipe->wakeupme[i] == -1) {
                         pipe->wakeupme[i] = pid;
                         pipe->wakeupme[i + 1] = -1;
                     }
                 } else {
+                    first_wakeup_write:
                     pipe->wakeup_on = PIPE_WAKEUP_ON_WRITE;
                     pipe->wakeupme[0] = pid;
                     pipe->wakeupme[1] = -1;
                 }
 
-                kprintf_serial("sleep r %d\n", pid);
-                process_sleep(pid, 10000); // (uint32_t) -1);
+                process_sleep(pid, 5000); // (uint32_t) -1
             }
 
             avariable = pipe->buf_count;
@@ -335,13 +329,9 @@ int fm_pread(int fd, uint8_t *buf, uint32_t size, int offset) {
 
             pipe->buf_start = i;
 
-            // kprintf_serial("pipe read -> %d\n", read_count);
-
             if (pipe->wakeup_on == PIPE_WAKEUP_ON_READ) {
-                for (int i = 0; pipe->wakeupme[i] != -1; i++) {
-                    kprintf_serial("wakeup r %d\n", pipe->wakeupme[i]);
+                for (int i = 0; pipe->wakeupme[i] != -1; i++)
                     process_wakeup(pipe->wakeupme[i], 0);
-                }
                 pipe->wakeup_on = PIPE_WAKEUP_ON_NONE;
             }
 
@@ -403,35 +393,31 @@ int fm_pwrite(int fd, uint8_t *buf, uint32_t size, int offset) {
         case TYPE_PPWR:
             pipe_data_t *pipe = fd_data->pipe;
             uint32_t avariable;
-            int pid = process_get_pid();
             write_count = 0;
-            // kprintf_serial("pipe write %d\n", size);
+
+            int pid = process_get_pid();
 
             do {
                 while (pipe->buf_count == PIPE_BUF_SIZE) {
                     if (pipe->reader_count == 0) {
                         // TODO: send SIGPIPE
-                        kprintf_serial("EPIPE\n");
                         return -EPIPE;
                     }
 
-                    if (fd_data->flags & O_NONBLOCK) {
-                        kprintf_serial("pipe write -> %d (nonblock)\n", write_count);
+                    if (fd_data->flags & O_NONBLOCK)
                         goto end_pipe;
-                    }
 
                     if (pipe->wakeup_on == PIPE_WAKEUP_ON_WRITE) {
-                        for (int i = 0; pipe->wakeupme[i] != -1; i++) {
-                            kprintf_serial("wakeup ww %d\n", pipe->wakeupme[i]);
+                        for (int i = 0; pipe->wakeupme[i] != -1; i++)
                             process_wakeup(pipe->wakeupme[i], 0);
-                        }
                         goto first_wakeup_read;
                     } else if (pipe->wakeup_on == PIPE_WAKEUP_ON_READ) {
-                        int i;
-                        for (i = 0; pipe->wakeupme[i] != -1 && pipe->wakeupme[i] != pid && i < PIPE_MAX_REF; i++);
+                        int i = 0;
+                        while (pipe->wakeupme[i] != -1 && pipe->wakeupme[i] != pid && i < PIPE_MAX_REF)
+                            i++;
                         if (i == PIPE_MAX_REF) {
-                            kprintf_serial("to mutch refs...\n");
-                            while (1);
+                            process_sleep(pid, 10); // basic sleep
+                            continue;
                         }
                         if (pipe->wakeupme[i] == -1) {
                             pipe->wakeupme[i] = pid;
@@ -444,8 +430,7 @@ int fm_pwrite(int fd, uint8_t *buf, uint32_t size, int offset) {
                         pipe->wakeupme[1] = -1;
                     }
 
-                    kprintf_serial("sleep w %d\n", pid);
-                    process_sleep(pid, 10000); // (uint32_t) -1);
+                    process_sleep(pid, 5000); // (uint32_t) -1
                 }
 
                 avariable = PIPE_BUF_SIZE - pipe->buf_count;
@@ -466,14 +451,11 @@ int fm_pwrite(int fd, uint8_t *buf, uint32_t size, int offset) {
 
             } while (write_count < (int) size);
 
-            // kprintf_serial("pipe write -> %d\n", write_count);
             end_pipe:
 
             if (pipe->wakeup_on == PIPE_WAKEUP_ON_WRITE) {
-                for (int i = 0; pipe->wakeupme[i] != -1; i++) {
-                    kprintf_serial("wakeup w %d\n", pipe->wakeupme[i]);
+                for (int i = 0; pipe->wakeupme[i] != -1; i++)
                     process_wakeup(pipe->wakeupme[i], 0);
-                }
                 pipe->wakeup_on = PIPE_WAKEUP_ON_NONE;
             }
 
