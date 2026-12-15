@@ -108,8 +108,8 @@ int      fu_mount_afft(int afft_id, sid_t mount_point, const char *name);
 
 int fm_close(int fd);
 int fm_reopen(int fd, const char *path, int flags);
-int fm_pread(int fd, void *buf, uint32_t size, int offset);
-int fm_pwrite(int fd, void *buf, uint32_t size, int offset);
+int fm_pread(int fd, uint8_t *buf, uint32_t size, int offset);
+int fm_pwrite(int fd, uint8_t *buf, uint32_t size, int offset);
 int fm_lseek(int fd, int offset, int whence);
 int fm_dup2(int oldfd, int newfd);
 int fm_dup(int fd);
@@ -187,7 +187,7 @@ typedef struct {
     uint32_t offset;  // file and afft
 
     union {
-        int          afft_id;       // afft
+        uint32_t     afft_id;       // afft
         struct pipe_data_t *pipe;   // pipe
         char        *path;          // dir (for fchdir)
         int          sock_id;       // socket

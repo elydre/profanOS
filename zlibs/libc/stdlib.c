@@ -33,6 +33,7 @@ static void *g_entry_exit = NULL;
 char *program_invocation_short_name;
 char *program_invocation_name;
 
+static void **g_env_allocs = NULL;
 char **environ = NULL;
 
 /*******************************
@@ -86,8 +87,9 @@ void __init_libc(char **argv, char **env, void *entry_exit) {
     for (size = 0; env[size] != NULL; size++);
 
     environ = realloc(environ, (size + offset + 1) * sizeof(char *));
+
     for (int i = 0; i < size; i++)
-        environ[i + offset] = strdup(env[i]);
+        environ[i + offset] = env[i];
     environ[size + offset] = NULL;
 
     // set working directory
@@ -107,11 +109,12 @@ void __exit_libc(void) {
     }
 
     // free the environment
-    if (environ) {
-        for (int i = 0; environ[i] != NULL; i++)
-            free(environ[i]);
-        free(environ);
+    if (g_env_allocs) {
+        for (int i = 0; g_env_allocs[i] != NULL; i++)
+            free(g_env_allocs[i]);
+        free(g_env_allocs);
     }
+    free(environ);
 }
 
 // retro compatibility (lul)
@@ -276,10 +279,15 @@ int clearenv(void) {
     if (environ == NULL)
         return 0;
 
-    for (int i = 0; environ[i] != NULL; i++)
-        free(environ[i]);
+    if (g_env_allocs) {
+        for (int i = 0; g_env_allocs[i] != NULL; i++)
+            free(g_env_allocs[i]);
+        free(g_env_allocs);
+    }
+
     free(environ);
 
+    g_env_allocs = NULL;
     environ = NULL;
     return 0;
 }
@@ -303,16 +311,18 @@ void exit(int rv) {
 char *getenv(const char *var) {
     if (environ == NULL)
         return NULL;
+
     // check if the variable already exists
     for (int i = 0; environ[i] != NULL; i++) {
         for (int j = 0; ; j++) {
-            if (var[j] == '\0' && environ[i][j] == '=') {
-                // found the variable
+            // found the variable ?
+            if (var[j] == '\0' && environ[i][j] == '=')
                 return environ[i] + j + 1;
-            }
-            if (var[j] != environ[i][j]) break;
+            if (var[j] != environ[i][j])
+                break;
         }
     }
+
     return NULL;
 }
 
@@ -434,7 +444,6 @@ char *mktemp(char *template) {
 }
 
 int putenv(char *string) {
-    char *name = string;
     char *value = strchr(string, '=');
 
     if (value == NULL) {
@@ -444,7 +453,7 @@ int putenv(char *string) {
 
     *value = '\0';
     value++;
-    int r = setenv(name, value, 1);
+    int r = setenv(string, value, 1);
     *value = '=';
     return r;
 }
@@ -501,42 +510,42 @@ char *realpath(const char *path, char *resolved_path) {
 }
 
 int setenv(const char *name, const char *value, int replace) {
-    if (environ == NULL) {
-        environ = malloc(sizeof(char *));
-        environ[0] = NULL;
+    if (name[0] == '\0' || strchr(name, '=')) {
+        errno = EINVAL;
+        return -1;
     }
 
-    int i;
-    // check if the variable already exists
-    for (i = 0; environ[i] != NULL; i++) {
-        for (int j = 0;; j++) {
-            if (name[j] == '\0' && environ[i][j] == '=') {
-                // found the variable
-                if (!replace)
-                    return 0;
-                // replace the variable
-                free(environ[i]);
-                environ[i] = malloc(strlen(name) + strlen(value) + 2);
-                strcpy(environ[i], name);
-                strcat(environ[i], "=");
-                strcat(environ[i], value);
+    if (environ) {
+        if (replace) {
+            unsetenv(name);
+        } else {
+            if (getenv(name))
                 return 0;
-            }
-            if (name[j] != environ[i][j] || name[j] == '\0')
-                break;
         }
     }
 
-    // the variable doesn't exist, create it
-    char *new_var = malloc(strlen(name) + strlen(value) + 2);
-    strcpy(new_var, name);
-    strcat(new_var, "=");
-    strcat(new_var, value);
+    int envsize = 0;
+    int alloc_count = 0;
 
-    // add the variable to the environment
-    environ = realloc(environ, (i + 2) * sizeof(char *));
-    environ[i] = new_var;
-    environ[i + 1] = NULL;
+    if (environ)
+        while (environ[envsize])
+            envsize++;
+
+    if (g_env_allocs)
+        while (g_env_allocs[alloc_count])
+            alloc_count++;
+
+    environ = realloc(environ, (envsize + 2) * sizeof(char *));
+    g_env_allocs = realloc(g_env_allocs, (alloc_count + 2) * sizeof(void *));
+
+    char *str = malloc(strlen(name) + strlen(value) + 2);
+    sprintf(str, "%s=%s", name, value);
+
+    environ[envsize++] = str;
+    environ[envsize] = NULL;
+
+    g_env_allocs[alloc_count++] = str;
+    g_env_allocs[alloc_count] = NULL;
 
     return 0;
 }
@@ -569,20 +578,38 @@ int unlockpt(int fd) {
 }
 
 int unsetenv(const char *name) {
+    if (name[0] == '\0' || strchr(name, '=')) {
+        errno = EINVAL;
+        return -1;
+    }
+
     if (environ == NULL)
         return 0;
+
     // check if the variable already exists
     for (int i = 0; environ[i] != NULL; i++) {
         for (int j = 0; ; j++) {
-            if (name[j] == '\0' && environ[i][j] == '=') {
-                // found the variable
-                free(environ[i]);
-                for (int k = i; environ[k] != NULL; k++)
-                    environ[k] = environ[k + 1];
-                return 0;
+            if (environ[i][j] != '=' || name[j] != '\0') {
+                if (name[j] != environ[i][j] || name[j] == '\0')
+                    break;
+                continue;
             }
-            if (name[j] != environ[i][j] || name[j] == '\0')
-                break;
+
+            // found the variable
+            if (g_env_allocs) {
+                for (j = 0; g_env_allocs[j]; j++) {
+                    if (g_env_allocs[j] != environ[i])
+                        continue;
+                    free(g_env_allocs[j]);
+                    for (; g_env_allocs[j]; j++)
+                        g_env_allocs[j] = g_env_allocs[j + 1];
+                }
+            }
+
+            for (; environ[i]; i++)
+                environ[i] = environ[i + 1];
+
+            return 0;
         }
     }
     return 0;
