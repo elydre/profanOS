@@ -59,6 +59,8 @@ void vdisk_destroy(uint32_t afft_id);
 
 int interdisk_init(void);
 int interdisk_register_disk(int disk, int afft_id);
+int interdisk_get_size(int disk, uint32_t *size);
+int interdisk_set_size(int disk, uint32_t size);
 int interdisk_write(sid_t sid, void *data, uint32_t size);
 int interdisk_read(sid_t sid, void *buffer, uint32_t size);
 int interdisk_write_offset(sid_t sid, void *data, uint32_t size, uint32_t offset);

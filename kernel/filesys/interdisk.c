@@ -41,6 +41,26 @@ int interdisk_register_disk(int disk, int afft_id) {
     return -1;
 }
 
+int interdisk_get_size(int disk, uint32_t *size) {
+    if (disk < 0 || disk >= SID_MAX_DISK || size == NULL ||
+            g_disk_to_afft[disk] == -1) {
+        sys_error("interdisk_get_size: invalid disk %d", disk);
+        return 1;
+    }
+
+    return afft_cmd(g_disk_to_afft[disk], AFFTC_DISK_GETSIZE, size) != 0;
+}
+
+int interdisk_set_size(int disk, uint32_t size) {
+    if (disk < 0 || disk >= SID_MAX_DISK || size == NULL ||
+            g_disk_to_afft[disk] == -1) {
+        sys_error("interdisk_set_size: invalid disk %d", disk);
+        return 1;
+    }
+
+    return afft_cmd(g_disk_to_afft[disk], AFFTC_DISK_SETSIZE, size) != 0;
+}
+
 int interdisk_write(sid_t sid, void *data, uint32_t size) {
     int afft = g_disk_to_afft[SID_DISK(sid)];
     if (afft == -1) {

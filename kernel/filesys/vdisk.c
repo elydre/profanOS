@@ -51,10 +51,8 @@ static int vdisk_write(uint32_t afft_id, void *data, uint32_t offset, uint32_t s
 
     vdisk_t *vdisk = g_vdisks[afft_id];
 
-    if (offset + size > vdisk->size) {
-        if (vdisk_extend(vdisk, offset + size))
-            return -1;
-    }
+    if (offset + size > vdisk->size)
+        return -1;
 
     // kprintf("\e[90mvdisk_write: afft_id=%d, offset=%d, size=%d\e[0m\n", afft_id, offset, size);
 
@@ -71,20 +69,30 @@ static int vdisk_read(uint32_t afft_id, void *buffer, uint32_t offset, uint32_t 
 
     vdisk_t *vdisk = g_vdisks[afft_id];
 
-    uint32_t read_size = size;
-
     if (offset + size > vdisk->size)
-        read_size = vdisk->size > offset ? vdisk->size - offset : 0;
+        return -1;
 
     // kprintf_serial("\e[90mvdisk_read: afft_id=%d, offset=%d, size=%d\e[0m\n", afft_id, offset, size);
 
-    if (read_size > 0)
-        mem_copy(buffer, vdisk->data + offset, read_size);
-
-    if (read_size < size)
-        mem_set(buffer + read_size, 0, size - read_size);
+    mem_copy(buffer, vdisk->data + offset, read_size);
 
     return size;
+}
+
+static int vdisk_cmd(uint32_t afft_id, uint32_t cmd, void *arg) {
+    if (afft_id >= AFFT_MAX || g_vdisks[afft_id] == NULL || arg == NULL)
+        return -1;
+
+    switch (cmd) {
+        case AFFTC_DISK_GETSIZE:
+            *(uint32_t *) arg = g_vdisks[afft_id]->size;
+            return 0;
+        case AFFTC_DISK_SETSIZE:
+            vdisk_extend(g_vdisks[afft_id], (uint32_t) arg);
+            return 0;
+    }
+
+    return -1;
 }
 
 static void format_name(char name[16], uint32_t id) {
@@ -104,7 +112,7 @@ int vdisk_create(void *mem, uint32_t size) { // returns a afft id
         AFFT_AUTO,
         vdisk_read,
         vdisk_write,
-        NULL,
+        vdisk_cmd,
         display_name
     );
 
