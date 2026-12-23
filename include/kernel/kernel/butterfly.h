@@ -50,7 +50,7 @@ extern uint32_t sector_data[SECTOR_SIZE / sizeof(uint32_t)];
 
 ///////////////////// VDISK
 
-#define VDISK_EXTEND_SIZE SECTOR_SIZE * 512
+#define DISK_EXTEND_SIZE SECTOR_SIZE * 512
 
 int  vdisk_init(void);
 int  vdisk_create(void *mem, uint32_t size);     // returns a afft id
@@ -59,12 +59,12 @@ void vdisk_destroy(uint32_t afft_id);
 
 int interdisk_init(void);
 int interdisk_register_disk(int disk, int afft_id);
-int interdisk_get_size(int disk, uint32_t *size);
-int interdisk_set_size(int disk, uint32_t size);
 int interdisk_write(sid_t sid, void *data, uint32_t size);
 int interdisk_read(sid_t sid, void *buffer, uint32_t size);
 int interdisk_write_offset(sid_t sid, void *data, uint32_t size, uint32_t offset);
 int interdisk_read_offset(sid_t sid, void *buffer, uint32_t size, uint32_t offset);
+int interdisk_get_size(int disk, uint32_t *size);
+int interdisk_set_size(int disk, uint32_t size);
 
 
 //////////////////// FS
@@ -75,6 +75,8 @@ int filesys_init(void);
 
 int fs_sector_get_unused(int disk, uint32_t count, sid_t *ret);
 int fs_sector_note_free(sid_t sid, uint32_t count);
+int fs_sector_apply_size(int disk, uint32_t size);
+int fs_format_disk(int disk, uint32_t max_size);
 
 //////////////////// CONTAINER
 
@@ -103,7 +105,7 @@ void    kfu_dump_sector(sid_t sid);
 // usg_dir.c
 int     kfu_is_dir(sid_t sid);
 int     kfu_dir_add(sid_t dir_sid, sid_t element_sid, const char *name);
-sid_t   kfu_dir_create(const char *parent, const char *name);
+sid_t   kfu_dir_create(sid_t parent_sid, const char *name);
 int     kfu_dir_get_elm(sid_t dir_sid, uint8_t *buf, uint32_t bsize, uint32_t index, sid_t *sid);
 
 // usg_file.c

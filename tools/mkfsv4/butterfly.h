@@ -47,6 +47,7 @@ extern uint32_t sector_data[SECTOR_SIZE / sizeof(uint32_t)];
 void vdisk_new(char *path);
 void vdisk_open(char *path);
 void vdisk_close(void);
+unsigned long vdisk_size(void);
 
 int  vdisk_write(void *data, uint32_t size, unsigned long offset);
 int  vdisk_read(void *buffer, uint32_t size, unsigned long offset);
@@ -60,6 +61,7 @@ int hio_dir_export(const char *extern_path);
 
 int fs_sector_get_unused(int disk, int count, sid_t *ret);
 int fs_sector_note_free(sid_t sid);
+int fs_disk_format(void);
 
 //////////////////// CONTAINER
 

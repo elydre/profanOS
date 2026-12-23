@@ -40,16 +40,21 @@ int filesys_init(void) {
     interdisk_init();
     vdisk_init();
 
-    int d0_afft = vdisk_create(NULL, 0);
+    int d0_afft = vdisk_create(calloc(0x100000), 0x100000);
 
     if (d0_afft < 0 || interdisk_register_disk(0, d0_afft) != 0) {
         sys_error("Failed to create vdisk for filesystem");
         return 1;
     }
 
-    kfu_dir_create(NULL, "/");
-    kfu_dir_create("/", "tmp");
-    kfu_dir_create("/", "dev");
+    if (fs_format_disk(0, 0)) {
+        sys_error("Failed to format vdisk for filesystem");
+        return 1;
+    }
+
+    kfu_dir_create(SID_ROOT, NULL); // root directory
+    kfu_dir_create(SID_ROOT, "tmp");
+    kfu_dir_create(SID_ROOT, "dev");
 
     int d1_afft = initrd_to_vdisk();
 

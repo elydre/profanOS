@@ -66,9 +66,9 @@ int      fu_is_dir(sid_t sid);
 int      fu_dir_get_size(sid_t sid);
 int      fu_dir_get_elm(sid_t dir_sid, uint8_t *name, sid_t sid, uint32_t index, sid_t *elm_sid);
 int      fu_dir_get_content(sid_t sid, sid_t **elm_sids, char ***elm_names);
-int      fu_dir_add(sid_t dir_sid, sid_t elm_sid, char *name);
+int      fu_dir_add(sid_t dir_sid, sid_t elm_sid, const char *name);
 int      fu_remove_from_dir(sid_t dir_sid, sid_t elm_sid);
-sid_t    fu_dir_create(const char *parent, const char *name);
+sid_t    fu_dir_create(sid_t parent_sid, const char *name);
 int      fu_is_file(sid_t sid);
 int      fu_file_set_size(sid_t sid, uint32_t size);
 uint32_t fu_file_get_size(sid_t sid);
@@ -79,7 +79,6 @@ int      fu_is_afft(sid_t sid);
 sid_t    fu_afft_create(const char *parent, const char *name, uint32_t id);
 int      fu_afft_get_id(sid_t sid);
 sid_t    fu_path_to_sid(sid_t base, const char *path);
-int      fu_mount_afft(int afft_id, sid_t mount_point, const char *name);
 
 #define fu_is_dir(a)                  ((int) _pscall(FILESYS_LIB_ID, 0, a))
 #define fu_dir_get_size(a)            ((int) _pscall(FILESYS_LIB_ID, 1, a))
@@ -98,7 +97,8 @@ int      fu_mount_afft(int afft_id, sid_t mount_point, const char *name);
 #define fu_afft_create(a, b, c)       ((uint32_t) _pscall(FILESYS_LIB_ID, 14, a, b, c))
 #define fu_afft_get_id(a)             ((int) _pscall(FILESYS_LIB_ID, 15, a))
 #define fu_path_to_sid(a, b)          ((uint32_t) _pscall(FILESYS_LIB_ID, 16, a, b))
-#define fu_mount_afft(a, b, c)        ((int) _pscall(FILESYS_LIB_ID, 17, a, b, c))
+#define fu_format_disk(a, b)          ((int) _pscall(FILESYS_LIB_ID, 17, a, b))
+#define fu_register_disk(a, b)        ((int) _pscall(FILESYS_LIB_ID, 18, a, b))
 
 #endif // _KERNEL_MODULE
 

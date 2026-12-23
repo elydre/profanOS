@@ -418,8 +418,15 @@ int sys_init(void) {
     // setup floating point unit
     init_fpu();
 
+    sid_t sys_sid = kfu_path_to_sid(SID_ROOT, "/sys");
+
+    if (!kfu_is_dir(sys_sid)) {
+        sys_warning("/sys directory is missing\n");
+        return 1;
+    }
+
     // create /sys/kernel directory
-    if (SID_IS_NULL(kfu_dir_create("/sys", "kernel")))
+    if (SID_IS_NULL(kfu_dir_create(sys_sid, "kernel")))
         return 1;
 
     // create the kernel log file

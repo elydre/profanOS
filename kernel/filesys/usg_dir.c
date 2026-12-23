@@ -103,24 +103,17 @@ int kfu_dir_add(sid_t dir_sid, uint32_t element_sid, const char *name) {
     return 0;
 }
 
-sid_t kfu_dir_create(const char *parent, const char *name) {
-    sid_t parent_sid;
+sid_t kfu_dir_create(sid_t parent_sid, const char *name) {
     sid_t head_sid;
-
-    if (parent) {
-        parent_sid = kfu_path_to_sid(SID_ROOT, parent);
-        if (!kfu_is_dir(parent_sid)) {
-            sys_warning("parent is not a directory");
-            return SID_NULL;
-        }
-    } else {
-        parent_sid = SID_ROOT;
-    }
 
     // generate the meta
     char *meta = malloc(META_MAXLEN);
-    str_copy(meta, "D-");
-    str_ncopy(meta + 2, name, META_MAXLEN - 3);
+    if (name) {
+        str_copy(meta, "D-");
+        str_ncopy(meta + 2, name, META_MAXLEN - 3);
+    } else {
+        str_copy(meta, "D-/");
+    }
 
     head_sid = fs_cnt_init(SID_DISK(parent_sid), meta);
     free(meta);
@@ -129,7 +122,7 @@ sid_t kfu_dir_create(const char *parent, const char *name) {
         return SID_NULL;
 
     // create a link in parent directory
-    if (parent && kfu_dir_add(parent_sid, head_sid, name))
+    if (name && kfu_dir_add(parent_sid, head_sid, name))
         return SID_NULL;
 
     fs_cnt_set_size(head_sid, sizeof(uint32_t));

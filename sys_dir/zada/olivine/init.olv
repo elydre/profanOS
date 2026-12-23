@@ -81,3 +81,9 @@ FUNC stp
 
     debug rbin
 END
+
+// echo format...
+// fsv4 format /dev/ahci0
+echo mount...
+fsv4 mount /dev/ahci0 /user test
+echo ok

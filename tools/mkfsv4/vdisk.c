@@ -20,13 +20,18 @@
 #define DISK_EXTEND_SIZE SECTOR_SIZE * 64
 
 int fd = -1;
+static int g_vdisk_new = 0;
 
 void vdisk_close(void) {
     if (fd == -1)
         return;
 
+    if (g_vdisk_new)
+        fs_disk_format();
+
     close(fd);
     fd = -1;
+    g_vdisk_new = 0;
 }
 
 void vdisk_new(char *path) {
@@ -38,6 +43,8 @@ void vdisk_new(char *path) {
         perror("Failed to create vdisk");
         exit(EXIT_FAILURE);
     }    
+
+    g_vdisk_new = 1;
 }
 
 void vdisk_open(char *path) {
@@ -49,6 +56,15 @@ void vdisk_open(char *path) {
         perror("Failed to open vdisk");
         exit(EXIT_FAILURE);
     }
+
+    g_vdisk_new = 0;
+}
+
+unsigned long vdisk_size(void) {
+    if (fd == -1)
+        return 0;
+
+    return lseek(fd, 0, SEEK_END);
 }
 
 int vdisk_write(void *data, uint32_t size, unsigned long offset) {

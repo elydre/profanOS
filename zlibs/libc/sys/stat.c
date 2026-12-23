@@ -88,13 +88,26 @@ int mkdir(const char *path, mode_t mode) {
 
     char *fullpath = profan_path_join(profan_wd_path(), path);
 
-    if (SID_IS_NULL(fu_dir_create(0, fullpath))) {
-        errno = EIO;
-        free(fullpath);
+    char *parent, *cnt;
+    profan_path_sep(fullpath, &parent, &cnt);
+    free(fullpath);
+
+    sid_t parent_sid = profan_path_resolve(parent);
+    free(parent);
+
+    if (!fu_is_dir(parent_sid)) {
+        errno = ENOENT;
+        free(cnt);
         return -1;
     }
 
-    free(fullpath);
+    if (SID_IS_NULL(fu_dir_create(parent_sid, cnt))) {
+        errno = EIO;
+        free(cnt);
+        return -1;
+    }
+
+    free(cnt);
     return 0;
 }
 

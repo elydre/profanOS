@@ -25,17 +25,24 @@ vdisk_t *g_vdisks[AFFT_MAX];
 // internal functions
 
 static int vdisk_extend(vdisk_t *vdisk, uint32_t newsize) {
-    if (newsize <= vdisk->size)
+    uint8_t *newdata;
+
+    if (newsize == vdisk->size)
         return 0;
 
-    newsize += VDISK_EXTEND_SIZE - (newsize % VDISK_EXTEND_SIZE);
+    if (newsize == 0) {
+        free(vdisk->data);
+        vdisk->data = NULL;
+        vdisk->size = 0;
+        return 0;
+    }
 
-    uint8_t *newdata = realloc(vdisk->data, newsize);
-
+    newdata = realloc(vdisk->data, newsize);
     if (!newdata)
         return -1;
 
-    mem_set(newdata + vdisk->size, 0, newsize - vdisk->size); // TODO maybe not needed ?
+    if (newsize > vdisk->size)
+        mem_set(newdata + vdisk->size, 0, newsize - vdisk->size);
 
     vdisk->data = newdata;
     vdisk->size = newsize;
@@ -51,15 +58,16 @@ static int vdisk_write(uint32_t afft_id, void *data, uint32_t offset, uint32_t s
 
     vdisk_t *vdisk = g_vdisks[afft_id];
 
-    if (offset + size > vdisk->size)
+    if (offset + size > vdisk->size) {
         return -1;
+    }
 
     // kprintf("\e[90mvdisk_write: afft_id=%d, offset=%d, size=%d\e[0m\n", afft_id, offset, size);
 
     mem_copy(vdisk->data + offset, data, size);
 
-    return size;
-} // les appels des disque doive verifier la taille ecrite et pas 0 TODO
+    return 0;
+}
 
 static int vdisk_read(uint32_t afft_id, void *buffer, uint32_t offset, uint32_t size) {
     if (afft_id >= AFFT_MAX || g_vdisks[afft_id] == NULL) {
@@ -69,18 +77,26 @@ static int vdisk_read(uint32_t afft_id, void *buffer, uint32_t offset, uint32_t 
 
     vdisk_t *vdisk = g_vdisks[afft_id];
 
+    uint32_t read_size = size;
+
     if (offset + size > vdisk->size)
-        return -1;
+        read_size = vdisk->size > offset ? vdisk->size - offset : 0;
 
     // kprintf_serial("\e[90mvdisk_read: afft_id=%d, offset=%d, size=%d\e[0m\n", afft_id, offset, size);
 
-    mem_copy(buffer, vdisk->data + offset, read_size);
+    if (read_size > 0)
+        mem_copy(buffer, vdisk->data + offset, read_size);
 
-    return size;
+    if (read_size < size)
+        mem_set(buffer + read_size, 0, size - read_size);
+
+    return 0;
 }
 
 static int vdisk_cmd(uint32_t afft_id, uint32_t cmd, void *arg) {
-    if (afft_id >= AFFT_MAX || g_vdisks[afft_id] == NULL || arg == NULL)
+    afft_id &= 0x0000FFFF;
+
+    if (afft_id >= AFFT_MAX || g_vdisks[afft_id] == NULL)
         return -1;
 
     switch (cmd) {
@@ -88,7 +104,8 @@ static int vdisk_cmd(uint32_t afft_id, uint32_t cmd, void *arg) {
             *(uint32_t *) arg = g_vdisks[afft_id]->size;
             return 0;
         case AFFTC_DISK_SETSIZE:
-            vdisk_extend(g_vdisks[afft_id], (uint32_t) arg);
+            if (vdisk_extend(g_vdisks[afft_id], *(uint32_t *) arg))
+                return -1;
             return 0;
     }
 

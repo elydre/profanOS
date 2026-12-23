@@ -36,6 +36,17 @@ ERR: a 1 indicates that an error occured. An error code has been placed in the e
 
 uint32_t g_max_sector;
 
+static int ata_cmd(uint32_t afft_id, uint32_t cmd, void *arg) {
+    (void) afft_id;
+
+    if (cmd == AFFTC_DISK_GETSIZE) {
+        *(uint32_t *) arg = g_max_sector * SECTOR_SIZE;
+        return 0;
+    }
+
+    return -1;
+}
+
 static void ATA_wait_BSY(void) {    // wait for bsy to be 0
     while (port_read8(0x1F7) & STATUS_BSY);
 }
@@ -218,7 +229,7 @@ int __init(void) {
     if (g_max_sector == (uint32_t) -1)
         return 2; // pass, no drive
 
-    afft_id = afft_register(AFFT_AUTO, ata_read, ata_write, NULL, "ata");
+    afft_id = afft_register(AFFT_AUTO, ata_read, ata_write, ata_cmd, "ata");
 
     if (afft_id == -1 || kfu_afft_create("/dev", "ata", afft_id) == SID_NULL)
         return 1;

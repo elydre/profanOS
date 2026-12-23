@@ -17,6 +17,7 @@
 #include <kernel/process.h>
 #include <kernel/butterfly.h>
 #include <kernel/afft.h>
+#include <drivers/pci.h>
 #include <system.h>
 
 #define get_phys_addr(x) (void *) scuba_get_phys(process_get_dir(process_get_pid()), x)
@@ -48,6 +49,7 @@ typedef struct {
 
 ahci_port *ports;
 uint32_t   num_ports = 0;
+static uint32_t ahci_base = 0;
 
 static uint32_t find_cmdslot(ahci_port aport) {
     HBAPort *port = aport.port;
@@ -309,11 +311,8 @@ static void initialize_abar(HBAData *abar) {
     }
 }
 
-#define MAGIC_ADDR 0xFEBB5000
-// #define MAGIC_ADDR 0xA132d000
-
 uint8_t ahci_read_sectors(uint16_t drive_num, uint64_t start_sector, uint32_t count, void *buf) {
-    scuba_call_map((void *) MAGIC_ADDR, (void *) MAGIC_ADDR, 1);
+    scuba_call_map((void *) ahci_base, (void *) ahci_base, 1);
     // kprintf_serial("ahci_read_sectors(drive_num=%d, start_sector=%x - %x, count=%d, buf=%x)\n", drive_num, (uint32_t)(start_sector & 0xFFFFFFFF), (uint32_t)((start_sector >> 32) & 0xFFFFFFFF), count, (uint32_t)buf);
 
     if (ports[drive_num].abar != 0)
@@ -323,7 +322,7 @@ uint8_t ahci_read_sectors(uint16_t drive_num, uint64_t start_sector, uint32_t co
 }
 
 uint8_t ahci_write_sectors(uint16_t drive_num, uint64_t start_sector, uint32_t count, void *buf) {
-    scuba_call_map((void *) MAGIC_ADDR, (void *) MAGIC_ADDR, 1);
+    scuba_call_map((void *) ahci_base, (void *) ahci_base, 1);
 
     if (ports[drive_num].abar != 0)
         return ahci_write_sectors_internal(ports[drive_num], start_sector & 0xFFFFFFFF, (start_sector >> 32) & 0xFFFFFFFF, count, buf);
@@ -359,7 +358,7 @@ static int ahci_read(uint32_t afft_id, void *buffer, uint32_t offset, uint32_t s
     uint32_t offset_in_first_sector = offset % sector_size;
     mem_copy(buffer, temp_buffer + offset_in_first_sector, size);
     free(temp_buffer);
-    return size;
+    return 0;
 }
 
 static int ahci_write(uint32_t afft_id, void *data, uint32_t offset, uint32_t size) {
@@ -391,12 +390,30 @@ static int ahci_write(uint32_t afft_id, void *data, uint32_t offset, uint32_t si
     if (result != 0)
         return -1;
 
-    return size;
+    return 0;
 }
 
+static int ahci_cmd(uint32_t afft_id, uint32_t cmd, void *arg) {
+    (void) afft_id;
+
+    if (cmd == AFFTC_DISK_GETSIZE) {
+        *(uint32_t *) arg = 0x200000; // TODO
+        return 0;
+    }
+
+    return -1;
+}
 
 int __init(void) {
-    return 2;
+    kprintf_serial("[ahci mod] Initializing AHCI module...\n");
+
+    pci_device_t *device = pci_find(0x8086, 0x2922);
+    if (device == NULL)
+        return 2;
+
+    ahci_base = device->bar[5] & 0xFFFFFFF0;
+    pci_enable_bus_master(device);
+    pci_write_config(device, 0x04, pci_read_config(device, 0x04) | 0x6);
 
     ports = alloc_page(16); // 256*256 = 65536 bytes, or 16 pages. 256 ports is probably enough
     mem_set(ports, 0, 4096 * 16);
@@ -404,9 +421,9 @@ int __init(void) {
     // register_pci_driver(print_pci_data, 1, 6);
     // driver_id = register_disk_handler(ahci_read_sectors, ahci_write_sectors, 255);
 
-    scuba_call_map((void *) MAGIC_ADDR, (void *) MAGIC_ADDR, 1);
+    scuba_call_map((void *) ahci_base, (void *) ahci_base, 1);
 
-    initialize_abar((HBAData *) MAGIC_ADDR);
+    initialize_abar((HBAData *) ahci_base);
     
     for (int i = 0; i < AFFT_MAX; i++)
         afft_to_drive_num[i] = -1;
@@ -425,7 +442,7 @@ int __init(void) {
 
         int2str(i, name + 4);
 
-        afft_id = afft_register(AFFT_AUTO, ahci_read, ahci_write, NULL, name);
+        afft_id = afft_register(AFFT_AUTO, ahci_read, ahci_write, ahci_cmd, name);
 
         if (afft_id < 0) {
             sys_error("[ahci mod] Failed to register AHCI drive %d", i);
@@ -439,6 +456,8 @@ int __init(void) {
 
         afft_to_drive_num[afft_id] = i;
     }
+
+    kprintf_serial("[ahci mod] AHCI module initialized, %d drives found\n", found_drives);
 
     return found_drives ? 0 : 2;
 }
