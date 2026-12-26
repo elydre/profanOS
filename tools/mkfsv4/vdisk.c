@@ -36,20 +36,20 @@ void vdisk_close(void) {
 
 void vdisk_new(char *path) {
     vdisk_close();
-    
+
     fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0666);
 
     if (fd == -1) {
         perror("Failed to create vdisk");
         exit(EXIT_FAILURE);
-    }    
+    }
 
     g_vdisk_new = 1;
 }
 
 void vdisk_open(char *path) {
     vdisk_close();
-    
+
     fd = open(path, O_RDWR);
 
     if (fd == -1) {

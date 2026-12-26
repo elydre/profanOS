@@ -187,10 +187,10 @@ void print_afft(void) {
     for (int i = 0; i < AFFT_MAX; i++) {
         if (!syscall_afft_cmd(i, AFFTC_EXISTS, NULL))
             continue;
-        
+
         syscall_afft_cmd(i, AFFTC_GETNAME, name);
         snprintf(path, sizeof(path), "/dev/%s", name);
-        
+
         if (SID_IS_NULL(fu_path_to_sid(SID_ROOT, path)))
             printf("%4d  \e[91m%s\e[0m\n", i, name);
         else

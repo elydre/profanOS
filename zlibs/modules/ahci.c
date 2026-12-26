@@ -10,7 +10,6 @@
 \*****************************************************************************/
 
 #include <minilib.h>
-#include "ahci.h"
 
 #include <kernel/snowflake.h>
 #include <kernel/scubasuit.h>
@@ -19,6 +18,8 @@
 #include <kernel/afft.h>
 #include <drivers/pci.h>
 #include <system.h>
+
+#define AHCI_MAX_DISKS 32 // 32 is the max on one controler
 
 #define get_phys_addr(x) (void *) scuba_get_phys(process_get_dir(process_get_pid()), x)
 #define alloc_page(x) (void *) mem_alloc(4096 * (x), SNOW_KERNEL, 0x1000)
@@ -31,30 +32,193 @@ static void *calloc_page(int num) {
 }
 
 /* Error codes:
- *
  * 1 : No available slot
  * 2 : Port hung
  * 3 : Disk error
  * 4 : Drive not found
  */
 
+#define HBA_DET_PRESENT     3
+#define HBA_IPM_ACTIVE      1
+#define SATA_READ_DMA_EX    0x25
+#define SATA_WRITE_DMA_EX   0x35
+#define SATA_IDENTIFY_DEVICE 0xEC
+#define HBA_CMD_CR          (1 << 15)
+#define HBA_CMD_FR          (1 << 14)
+#define HBA_CMD_FRE         (1 << 4)
+#define HBA_CMD_ST          (1)
+#define SATA_BUSY           0x80
+#define SATA_DRQ            0x08
+
+typedef volatile struct {
+    uint32_t clb;
+    uint32_t clbu;
+    uint32_t fb;
+    uint32_t fbu;
+    uint32_t is;
+    uint32_t ie;
+    uint32_t cmd;
+    uint32_t res0;
+    uint32_t tfd;
+    uint32_t sig;
+    uint32_t ssts;
+    uint32_t sctl;
+    uint32_t serr;
+    uint32_t sact;
+    uint32_t ci;
+    uint32_t sntf;
+    uint32_t fbs;
+    uint32_t res1[11];
+    uint32_t vs[4];
+} HBA_port_t;
+
+typedef volatile struct {
+    uint32_t cap;
+    uint32_t ghc;
+    uint32_t is;
+    uint32_t pi;
+    uint32_t vs;
+    uint32_t ccc_ctl;
+    uint32_t ccc_ports;
+    uint32_t em_loc;
+    uint32_t em_ctl;
+    uint32_t cap2;
+    uint32_t bohc;
+    uint8_t reserved[116];
+    uint8_t vendorRegisters[96];
+    HBA_port_t ports[1];
+} HBA_data_t;
+
 typedef struct {
-    HBAData *abar;
-    HBAPort *port;
+    uint8_t FIS_Type;
+
+    uint8_t pmport : 4;
+    uint8_t reserved0 : 3;
+    uint8_t c : 1;
+
+    uint8_t command;
+    uint8_t feature_low;
+
+    uint8_t lba0;
+    uint8_t lba1;
+    uint8_t lba2;
+    uint8_t dev;
+
+    uint8_t lba3;
+    uint8_t lba4;
+    uint8_t lba5;
+    uint8_t feature_high;
+
+    uint8_t countl;
+    uint8_t counth;
+    uint8_t isync_cmd_complete;
+    uint8_t ctrl_reg;
+
+    uint32_t reserved1;
+} FIS_host2dev_t;
+
+typedef struct {
+    uint8_t cfl : 5;
+    uint8_t a : 1;
+    uint8_t w : 1;
+    uint8_t p : 1;
+    uint8_t r : 1;
+    uint8_t b : 1;
+    uint8_t c : 1;
+    uint8_t reserved0 : 1;
+    uint8_t pmp : 4;
+
+    uint16_t prdtl;
+
+    volatile uint32_t prdbc;
+
+    uint32_t ctba;
+    uint32_t ctbau;
+
+    uint32_t reserved1[4];
+} HBA_cmd_header_t;
+
+typedef struct {
+    uint32_t dba;
+    uint32_t dbau;
+    uint32_t reserved0;
+
+    uint32_t dbc : 22;
+    uint32_t reserved1 : 9;
+    uint32_t i : 1;
+} HBA_phys_region_t;
+
+typedef struct {
+    uint8_t cfis[64];
+    uint8_t acmd[16];
+    uint8_t res0[48];
+    HBA_phys_region_t prdt_entry[1];
+} HBA_comd_table_t;
+
+typedef struct {
+    uint16_t gen_cfg;
+    uint16_t unused0[9];
+    char serial_number[20];
+    uint16_t unused1[3];
+    char firmware_rev[8];
+    char model_number[40];
+    uint16_t sectors_per_int;
+    uint16_t reserved0;
+    uint16_t capabilities[2];
+    uint16_t unused2[2];
+    uint16_t valid_values;
+    uint16_t unused3[5];
+    uint16_t multi_sector;
+    uint32_t user_addressable_sectors;
+    uint16_t unused4[13];
+    uint16_t max_queue_depth;
+    uint64_t reserved1;
+    uint16_t major_version;
+    uint16_t minor_version;
+    uint32_t command_sets_supported;
+    uint16_t command_extension_supported;
+    uint32_t command_sets_enabled;
+    uint16_t command_set_default;
+    uint16_t ultra_dma;
+    uint16_t security_erase_time;
+    uint16_t e_security_erase_time;
+    uint16_t power_mgmt_val;
+    uint16_t master_password_rev;
+    uint16_t hw_reset_result;
+    uint16_t acoustic_mgmt;
+    uint16_t streaming[5];
+    uint64_t total_sectors;
+    uint32_t unused5;
+    uint16_t logical_sector_size;
+    uint16_t unused6[10];
+    uint32_t words_per_logical_sector;
+    uint16_t unused7[136];
+    uint16_t checksum;
+} __attribute__((packed)) sata_identify_pck_t;
+
+typedef struct {
+    HBA_data_t *abar;
+    HBA_port_t *port;
     void    *clb;
     void    *fb;
     void    *ctba[32];
     void    *unused[28]; // Even out the data size to 256 bytes
-} ahci_port;
+} ahci_port_t;
 
-ahci_port *ports;
-uint32_t   num_ports = 0;
-static uint32_t ahci_base = 0;
+typedef struct {
+    ahci_port_t *port;
+    uint64_t sector_count;
+} ahci_disk_t;
 
-static uint32_t find_cmdslot(ahci_port aport) {
-    HBAPort *port = aport.port;
+uint32_t ahci_base = 0;
+
+ahci_disk_t disks[AHCI_MAX_DISKS];
+int num_disks = 0;
+
+static uint32_t find_cmdslot(ahci_port_t *aport) {
+    HBA_port_t *port = aport->port;
     uint32_t slots = (port->sact | port->ci);
-    uint32_t cmdslots = (aport.abar->cap & 0x0f00) >> 8;
+    uint32_t cmdslots = (aport->abar->cap & 0x0f00) >> 8;
     for (uint32_t i = 0; i < cmdslots; i++) {
         if ((slots & 1) == 0)
             return i;
@@ -63,26 +227,26 @@ static uint32_t find_cmdslot(ahci_port aport) {
     return 0xFFFFFFFF;
 }
 
-static uint8_t ahci_identify_device(ahci_port aport, void *buf) {
-    HBAPort *port = aport.port;
+static uint8_t ahci_identify_device(ahci_port_t *aport, void *buf) {
+    HBA_port_t *port = aport->port;
     port->is = 0xFFFFFFFF;
     uint32_t slot = find_cmdslot(aport);
     if (slot == 0xFFFFFFFF)
         return 1;
 
-    HBACommandHeader *cmdheader = (HBACommandHeader *)aport.clb;
+    HBA_cmd_header_t *cmdheader = (HBA_cmd_header_t *)aport->clb;
     cmdheader += slot;
-    cmdheader->cfl = sizeof(FIS_HostToDevice) / sizeof(uint32_t);
+    cmdheader->cfl = sizeof(FIS_host2dev_t) / sizeof(uint32_t);
     cmdheader->w = 0;
 
-    HBACommandTable *cmdtable = (HBACommandTable *)aport.ctba[slot];
+    HBA_comd_table_t *cmdtable = (HBA_comd_table_t *)aport->ctba[slot];
 
     cmdtable->prdt_entry[0].dba = (uint32_t) get_phys_addr(buf);
     cmdtable->prdt_entry[0].dbau = 0;
     cmdtable->prdt_entry[0].dbc = 511;
     cmdtable->prdt_entry[0].i = 1;
 
-    FIS_HostToDevice *cmdfis = (FIS_HostToDevice *)(&cmdtable->cfis);
+    FIS_host2dev_t *cmdfis = (FIS_host2dev_t *)(&cmdtable->cfis);
 
     cmdfis->FIS_Type = 0x27; // Host to device
     cmdfis->c = 1;
@@ -112,26 +276,26 @@ static uint8_t ahci_identify_device(ahci_port aport, void *buf) {
     return 0;
 }
 
-static uint8_t ahci_read_sectors_internal(ahci_port aport, uint32_t startl, uint32_t starth, uint32_t count, uint8_t *buf) {
-    HBAPort *port = aport.port;
+static uint8_t ahci_read_sectors_internal(ahci_port_t *aport, uint32_t startl, uint32_t starth, uint32_t count, uint8_t *buf) {
+    HBA_port_t *port = aport->port;
     port->is = 0xFFFFFFFF;
     uint32_t slot = find_cmdslot(aport);
     if (slot == 0xFFFFFFFF)
         return 1;
 
-    HBACommandHeader *cmdheader = (HBACommandHeader *)aport.clb;
+    HBA_cmd_header_t *cmdheader = (HBA_cmd_header_t *)aport->clb;
     cmdheader += slot;
-    cmdheader->cfl = sizeof(FIS_HostToDevice) / sizeof(uint32_t);
+    cmdheader->cfl = sizeof(FIS_host2dev_t) / sizeof(uint32_t);
     cmdheader->w = 0;
 
-    HBACommandTable *cmdtable = (HBACommandTable *)aport.ctba[slot];
+    HBA_comd_table_t *cmdtable = (HBA_comd_table_t *)aport->ctba[slot];
 
     cmdtable->prdt_entry[0].dba = (uint32_t)get_phys_addr(buf);
     cmdtable->prdt_entry[0].dbau = 0;
     cmdtable->prdt_entry[0].dbc = (count * 512) - 1;
     cmdtable->prdt_entry[0].i = 1;
 
-    FIS_HostToDevice *cmdfis = (FIS_HostToDevice *)(&cmdtable->cfis);
+    FIS_host2dev_t *cmdfis = (FIS_host2dev_t *)(&cmdtable->cfis);
 
     cmdfis->FIS_Type = 0x27; // Host to device
     cmdfis->c = 1;
@@ -171,26 +335,26 @@ static uint8_t ahci_read_sectors_internal(ahci_port aport, uint32_t startl, uint
     return 0;
 }
 
-static uint8_t ahci_write_sectors_internal(ahci_port aport, uint32_t startl, uint32_t starth, uint32_t count, uint8_t *buf) {
-    HBAPort *port = aport.port;
+static uint8_t ahci_write_sectors_internal(ahci_port_t *aport, uint32_t startl, uint32_t starth, uint32_t count, uint8_t *buf) {
+    HBA_port_t *port = aport->port;
     port->is = 0xFFFFFFFF;
     uint32_t slot = find_cmdslot(aport);
     if (slot == 0xFFFFFFFF)
         return 1;
 
-    HBACommandHeader *cmdheader = (HBACommandHeader *)aport.clb;
+    HBA_cmd_header_t *cmdheader = (HBA_cmd_header_t *)aport->clb;
     cmdheader += slot;
-    cmdheader->cfl = sizeof(FIS_HostToDevice) / sizeof(uint32_t);
+    cmdheader->cfl = sizeof(FIS_host2dev_t) / sizeof(uint32_t);
     cmdheader->w = 1; // We are writing this time
 
-    HBACommandTable *cmdtable = (HBACommandTable *)aport.ctba[slot];
+    HBA_comd_table_t *cmdtable = (HBA_comd_table_t *)aport->ctba[slot];
 
     cmdtable->prdt_entry[0].dba = (uint32_t)get_phys_addr(buf);
     cmdtable->prdt_entry[0].dbau = 0;
     cmdtable->prdt_entry[0].dbc = (count * 512) - 1;
     cmdtable->prdt_entry[0].i = 1;
 
-    FIS_HostToDevice *cmdfis = (FIS_HostToDevice *)(&cmdtable->cfis);
+    FIS_host2dev_t *cmdfis = (FIS_host2dev_t *)(&cmdtable->cfis);
 
     cmdfis->FIS_Type = 0x27; // Host to device
     cmdfis->c = 1;
@@ -230,8 +394,8 @@ static uint8_t ahci_write_sectors_internal(ahci_port aport, uint32_t startl, uin
     return 0;
 }
 
-static void initialize_port(ahci_port *aport) {
-    HBAPort *port = aport->port;
+static void initialize_port(ahci_port_t *aport) {
+    HBA_port_t *port = aport->port;
     port->cmd &= ~HBA_CMD_ST;
     port->cmd &= ~HBA_CMD_FRE;
 
@@ -250,7 +414,7 @@ static void initialize_port(ahci_port *aport) {
     port->fbu = 0;
     aport->fb = mapped_fb;
 
-    HBACommandHeader *cmdheader = (HBACommandHeader *)mapped_clb;
+    HBA_cmd_header_t *cmdheader = (HBA_cmd_header_t *)mapped_clb;
 
     for (uint8_t i = 0; i < 32; i++) {
         cmdheader[i].prdtl = 1;
@@ -266,14 +430,14 @@ static void initialize_port(ahci_port *aport) {
     port->cmd |= HBA_CMD_ST;
 }
 
-static int is_sata(HBAPort *port) {
+static int is_sata(HBA_port_t *port) {
     uint8_t ipm = (port->ssts >> 8) & 0xF;
     uint8_t det = (port->ssts) & 0xF;
 
     return (det == HBA_DET_PRESENT && ipm == HBA_IPM_ACTIVE);
 }
 
-static void initialize_abar(HBAData *abar) {
+static void initialize_abar(HBA_data_t *abar) {
     uint32_t pi = abar->pi;
 
     for (uint8_t i = 0; i < 32; i++) {
@@ -281,15 +445,13 @@ static void initialize_abar(HBAData *abar) {
             // kprintf("[AHCI] Found port %x\n", i);
 
             if (is_sata(&abar->ports[i])) {
-                mem_set(&ports[num_ports], 0, 256);
-                ports[num_ports].abar = abar;
-                ports[num_ports].port = &abar->ports[i];
+                disks[num_disks].port->abar = abar;
+                disks[num_disks].port->port = &abar->ports[i];
 
+                initialize_port(disks[num_disks].port);
 
-                initialize_port(&ports[num_ports]);
-
-                sata_identify_packet *info = calloc_page(1);
-                kprintf("[AHCI] Identifying device: %s\n", ahci_identify_device(ports[num_ports], info) == 0 ? "OK" : "FAIL");
+                sata_identify_pck_t *info = calloc_page(1);
+                kprintf("[AHCI] Identifying device: %s\n", ahci_identify_device(disks[num_disks].port, info) == 0 ? "OK" : "FAIL");
 
                 char name[41] = {0};
                 for (int i = 0; i < 40; i += 2) {
@@ -301,10 +463,12 @@ static void initialize_abar(HBAData *abar) {
                     name[j] = 0;
 
                 kprintf("[AHCI] Detected SATA drive: %s, %d sectors\n", name, (uint32_t) info->total_sectors & 0xFFFFFFFF);
+                disks[num_disks].sector_count = info->total_sectors;
 
                 free(info);
 
-                num_ports++;
+                if (++num_disks >= AHCI_MAX_DISKS)
+                    return;
             }
         }
         pi >>= 1;
@@ -313,10 +477,9 @@ static void initialize_abar(HBAData *abar) {
 
 uint8_t ahci_read_sectors(uint16_t drive_num, uint64_t start_sector, uint32_t count, void *buf) {
     scuba_call_map((void *) ahci_base, (void *) ahci_base, 1);
-    // kprintf_serial("ahci_read_sectors(drive_num=%d, start_sector=%x - %x, count=%d, buf=%x)\n", drive_num, (uint32_t)(start_sector & 0xFFFFFFFF), (uint32_t)((start_sector >> 32) & 0xFFFFFFFF), count, (uint32_t)buf);
 
-    if (ports[drive_num].abar != 0)
-        return ahci_read_sectors_internal(ports[drive_num], start_sector & 0xFFFFFFFF, (start_sector >> 32) & 0xFFFFFFFF, count, buf);
+    if (disks[drive_num].port->abar != 0)
+        return ahci_read_sectors_internal(disks[drive_num].port, start_sector & 0xFFFFFFFF, (start_sector >> 32) & 0xFFFFFFFF, count, buf);
     else
         return 4;
 }
@@ -324,14 +487,14 @@ uint8_t ahci_read_sectors(uint16_t drive_num, uint64_t start_sector, uint32_t co
 uint8_t ahci_write_sectors(uint16_t drive_num, uint64_t start_sector, uint32_t count, void *buf) {
     scuba_call_map((void *) ahci_base, (void *) ahci_base, 1);
 
-    if (ports[drive_num].abar != 0)
-        return ahci_write_sectors_internal(ports[drive_num], start_sector & 0xFFFFFFFF, (start_sector >> 32) & 0xFFFFFFFF, count, buf);
+    if (disks[drive_num].port->abar != 0)
+        return ahci_write_sectors_internal(disks[drive_num].port, start_sector & 0xFFFFFFFF, (start_sector >> 32) & 0xFFFFFFFF, count, buf);
     else
         return 4;
 }
 
 int drive_exists(uint16_t drive_num) {
-    return drive_num < 256 && (ports[drive_num].abar != 0);
+    return drive_num < 256 && (disks[drive_num].port->abar != 0);
 }
 
 int afft_to_drive_num[AFFT_MAX];
@@ -397,7 +560,7 @@ static int ahci_cmd(uint32_t afft_id, uint32_t cmd, void *arg) {
     (void) afft_id;
 
     if (cmd == AFFTC_DISK_GETSIZE) {
-        *(uint32_t *) arg = 0x200000; // TODO
+        *(uint32_t *) arg = disks->sector_count & 0xFFFFFFFF;
         return 0;
     }
 
@@ -407,7 +570,11 @@ static int ahci_cmd(uint32_t afft_id, uint32_t cmd, void *arg) {
 int __init(void) {
     kprintf_serial("[ahci mod] Initializing AHCI module...\n");
 
-    pci_device_t *device = pci_find(0x8086, 0x2922);
+    pci_device_t *device = pci_find_array((pci_findme_t[]) {
+        {0x8086, 0x2922},
+        {0x8086, 0x31E3},
+    }, 2);
+
     if (device == NULL)
         return 2;
 
@@ -415,31 +582,24 @@ int __init(void) {
     pci_enable_bus_master(device);
     pci_write_config(device, 0x04, pci_read_config(device, 0x04) | 0x6);
 
-    ports = alloc_page(16); // 256*256 = 65536 bytes, or 16 pages. 256 ports is probably enough
-    mem_set(ports, 0, 4096 * 16);
+    ahci_port_t *ports = calloc_page(AHCI_MAX_DISKS / 16 + 1);
 
-    // register_pci_driver(print_pci_data, 1, 6);
-    // driver_id = register_disk_handler(ahci_read_sectors, ahci_write_sectors, 255);
+    for (int i = 0; i < AHCI_MAX_DISKS; i++)
+        disks[i].port = ports + i;
 
     scuba_call_map((void *) ahci_base, (void *) ahci_base, 1);
 
-    initialize_abar((HBAData *) ahci_base);
-    
+    initialize_abar((HBA_data_t *) ahci_base);
+
     for (int i = 0; i < AFFT_MAX; i++)
         afft_to_drive_num[i] = -1;
-    
+
     char name[10]; // ahci0 - ahci255
     str_copy(name, "ahci");
 
-    int found_drives = 0;
     int afft_id;
 
-    for (uint16_t i = 0; i < 10; i++) {
-        if (ports[i].abar == 0)
-            continue;
-
-        found_drives++;
-
+    for (int i = 0; i < num_disks; i++) {
         int2str(i, name + 4);
 
         afft_id = afft_register(AFFT_AUTO, ahci_read, ahci_write, ahci_cmd, name);
@@ -457,9 +617,9 @@ int __init(void) {
         afft_to_drive_num[afft_id] = i;
     }
 
-    kprintf_serial("[ahci mod] AHCI module initialized, %d drives found\n", found_drives);
+    kprintf_serial("[ahci mod] AHCI module initialized, %d drives found\n", num_disks);
 
-    return found_drives ? 0 : 2;
+    return num_disks ? 0 : 2;
 }
 
 void *__module_func_array[] = {

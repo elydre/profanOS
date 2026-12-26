@@ -223,7 +223,7 @@ uint32_t ata_get_sectors_count(void) {
 
 int __init(void) {
     int afft_id;
-    
+
     g_max_sector = ata_get_sectors_count();
 
     if (g_max_sector == (uint32_t) -1)
