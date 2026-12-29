@@ -20,7 +20,7 @@
 #define LINKS_IN_LOCA ((int) ((SECTOR_SIZE / (sizeof(uint32_t) * 2)) - sizeof(uint32_t)))
 
 #define SID_MAX_SECTOR 0xFFFFFF
-#define SID_MAX_DISK   0xFF
+#define SID_MAX_DISK   0xFE
 
 #define SID_FORMAT(disk, sector) ((uint32_t) (((disk) << 24) | (sector)))
 #define SID_DISK(sid) ((sid) >> 24)

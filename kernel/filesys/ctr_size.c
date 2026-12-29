@@ -136,19 +136,15 @@ int fs_cnt_grow_size(uint32_t loca_sid, uint32_t to_grow) {
 
             if (interdisk_write(next_sid, next_data, SECTOR_SIZE)) {
                 fs_sector_note_free(next_sid, 1);
-                sys_error("failed to write d%ds%d",
-                        SID_DISK(next_sid), SID_SECTOR(next_sid));
+                sys_error("failed to write d%ds%d", SID_DISK(next_sid), SID_SECTOR(next_sid));
                 return -1;
             }
 
-            local_data[SECTOR_SIZE / sizeof(uint32_t) - 1] =
-                    SID_ANONYMIZE(next_sid);
+            local_data[SECTOR_SIZE / sizeof(uint32_t) - 1] = SID_ANONYMIZE(next_sid);
 
-            if (interdisk_write(loca_sid,
-                    local_data, SECTOR_SIZE)) {
+            if (interdisk_write(loca_sid, local_data, SECTOR_SIZE)) {
                 fs_sector_note_free(next_sid, 1);
-                sys_error("failed to write d%ds%d",
-                        SID_DISK(loca_sid), SID_SECTOR(loca_sid));
+                sys_error("failed to write d%ds%d", SID_DISK(loca_sid), SID_SECTOR(loca_sid));
                 return -1;
             }
 
