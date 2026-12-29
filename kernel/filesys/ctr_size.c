@@ -122,10 +122,38 @@ int fs_cnt_grow_size(uint32_t loca_sid, uint32_t to_grow) {
             UNUSED(core_count);
         }
 
-        // TODO create new locator if needed
         if (to_grow) {
-            sys_error("cnt grow needs new locator, not implemented yet");
-            return -1;
+            sid_t next_sid;
+            uint32_t next_data[SECTOR_SIZE / sizeof(uint32_t)];
+
+            if (fs_sector_get_unused(SID_DISK(loca_sid), 1, &next_sid) != 1) {
+                sys_warning("no more sectors in d%d", SID_DISK(loca_sid));
+                return -1;
+            }
+
+            mem_set(next_data, 0, SECTOR_SIZE);
+            next_data[SECTOR_SIZE / sizeof(uint32_t) - 1] = SID_NULL;
+
+            if (interdisk_write(next_sid, next_data, SECTOR_SIZE)) {
+                fs_sector_note_free(next_sid, 1);
+                sys_error("failed to write d%ds%d",
+                        SID_DISK(next_sid), SID_SECTOR(next_sid));
+                return -1;
+            }
+
+            local_data[SECTOR_SIZE / sizeof(uint32_t) - 1] =
+                    SID_ANONYMIZE(next_sid);
+
+            if (interdisk_write(loca_sid,
+                    local_data, SECTOR_SIZE)) {
+                fs_sector_note_free(next_sid, 1);
+                sys_error("failed to write d%ds%d",
+                        SID_DISK(loca_sid), SID_SECTOR(loca_sid));
+                return -1;
+            }
+
+            loca_sid = next_sid;
+            mem_copy(local_data, next_data, SECTOR_SIZE);
         }
     }
 

@@ -23,21 +23,6 @@ static int fs_read_header(int disk, uint32_t *header) {
     return interdisk_read(SID_FORMAT(disk, FS_HEADER_SECTOR), header, SECTOR_SIZE);
 }
 
-static int fs_bitmap_get(int disk, uint32_t bitmap_sector, uint32_t sector, uint32_t sector_count) {
-    uint32_t byte = sector / 8;
-    uint32_t bitmap_sectors = (sector_count + 4095) / 4096;
-    uint8_t buffer[SECTOR_SIZE];
-
-    if (sector >= sector_count || byte >= bitmap_sectors * SECTOR_SIZE)
-        return -1;
-
-    if (interdisk_read(SID_FORMAT(disk, bitmap_sector + byte / SECTOR_SIZE),
-            buffer, SECTOR_SIZE))
-        return -1;
-
-    return (buffer[byte % SECTOR_SIZE] >> (sector % 8)) & 1;;
-}
-
 static int fs_bitmap_set(int disk, uint32_t bitmap_sector,
         uint32_t sector, uint32_t sector_count, int used) {
     uint32_t byte = sector / 8;
@@ -76,24 +61,44 @@ static int fs_sector_find_unused(int disk, uint32_t count, sid_t *ret) {
     if (bitmap_sector >= sector_count || bitmap_sector == 0)
         return 0;
 
-    for (uint32_t start = 1; start + count <= bitmap_sector; start++) {
-        uint32_t i;
-        for (i = 0; i < count; i++) {
-            if (fs_bitmap_get(disk, bitmap_sector, start + i, sector_count) != 0)
-                break;
-        }
+    uint8_t buffer[SECTOR_SIZE];
 
-        if (i != count)
-            continue;
+    uint32_t found_count = 0;
+    uint32_t start_sector;
 
-        for (i = 0; i < count; i++) {
-            if (fs_bitmap_set(disk, bitmap_sector, start + i, sector_count, 1)) {
-                return 0;
+    for (uint32_t sector = bitmap_sector; sector < sector_count; sector++) {
+        if (interdisk_read(SID_FORMAT(disk, sector), buffer, SECTOR_SIZE))
+            return 0;
+
+        uint32_t bitmap_byte = (sector - bitmap_sector) * SECTOR_SIZE;
+
+        for (uint32_t byte = 0; byte < SECTOR_SIZE; byte++) {
+            for (uint32_t bit = 0; bit < 8; bit++) {
+                uint32_t current_sector = (bitmap_byte + byte) * 8 + bit;
+                if (current_sector >= sector_count)
+                    break;
+
+                if ((buffer[byte] >> bit) & 1) {
+                    found_count = 0;
+                    continue;
+                }
+
+                if (found_count == 0)
+                    start_sector = current_sector;
+
+                found_count++;
+                if (found_count != count)
+                    continue;
+
+                for (uint32_t i = 0; i < count; i++) {
+                    if (fs_bitmap_set(disk, bitmap_sector, start_sector + i, sector_count, 1))
+                        return 0;
+                }
+
+                *ret = SID_FORMAT(disk, start_sector);
+                return count;
             }
         }
-
-        *ret = SID_FORMAT(disk, start);
-        return count;
     }
 
     return 0;

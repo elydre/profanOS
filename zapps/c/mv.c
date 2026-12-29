@@ -179,7 +179,7 @@ int move_element(const char *src, const char *dst, int verbose_indent) {
             return 0;
         }
         if (errno != EXDEV) {
-            fprintf(stderr, "mv: Failed to move '%s' to '%s'\n", src, dst);
+            fprintf(stderr, "mv: Failed to move '%s' to '%s' (%m)\n", src, dst);
             return 1;
         }
     }
@@ -275,7 +275,6 @@ int main(int argc, char **argv) {
     }
 
     if (move_element(src, full_dst, carp_isset('v') ? 0 : -1)) {
-        fprintf(stderr, "mv: Failed to move '%s' to '%s'\n", src, full_dst);
         free(full_dst);
         return 1;
     }

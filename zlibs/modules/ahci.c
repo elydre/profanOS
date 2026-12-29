@@ -560,7 +560,7 @@ static int ahci_cmd(uint32_t afft_id, uint32_t cmd, void *arg) {
     (void) afft_id;
 
     if (cmd == AFFTC_DISK_GETSIZE) {
-        *(uint32_t *) arg = disks->sector_count & 0xFFFFFFFF;
+        *(uint32_t *) arg = (disks->sector_count & 0xFFFFFFFF) * 512; // TODO save real sector size
         return 0;
     }
 

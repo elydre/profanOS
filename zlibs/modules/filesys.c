@@ -107,80 +107,114 @@ int fu_remove_from_dir(sid_t dir_sid, sid_t element_sid) {
 
     // read the directory and get size
     uint32_t size = fs_cnt_get_size(dir_sid);
-    if (size == UINT32_MAX)
+    if (size == UINT32_MAX || size < sizeof(uint32_t))
         return -2;
 
-    // read the directory
     uint8_t *buf = malloc(size);
-    if (fs_cnt_read(dir_sid, buf, 0, size))
+    if (!buf || fs_cnt_read(dir_sid, buf, 0, size)) {
+        free(buf);
         return -2;
+    }
 
-    uint32_t count = *(uint32_t *) buf;
+    uint32_t count;
+    mem_copy(&count, buf, sizeof(uint32_t));
 
-    if (count == 0) {
+    if (count == 0 || size < sizeof(uint32_t) + count * sizeof(uint32_t) * 2) {
         free(buf);
         return -1;
     }
 
-    // get the elements
-    sid_t *ids = malloc(sizeof(sid_t) * count);
-    uint32_t *name_offsets = malloc(sizeof(uint32_t) * count);
-
+    uint32_t index = count;
     for (uint32_t i = 0; i < count; i++) {
-        void *addr = buf + sizeof(uint32_t) + i * sizeof(uint32_t) * 2;
+        sid_t stored_sid;
+        mem_copy(&stored_sid, buf + sizeof(uint32_t) + i * sizeof(uint32_t) * 2, sizeof(sid_t));
 
-        mem_copy(&ids[i], addr, sizeof(sid_t));
-        mem_copy(&name_offsets[i], addr + sizeof(uint32_t), sizeof(uint32_t));
-    }
-
-    // search for the element
-    uint32_t index = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        if ((SID_DISK(ids[i]) == SID_DISK(element_sid) && SID_ANONYMIZE(element_sid) == ids[i]) ||
-                SID_IS_SAME(ids[i], element_sid) /* mount point */) {
-            index = i + 1;
+        if (SID_IS_SAME(stored_sid, element_sid) ||
+                SID_IS_SAME(SID_RESTORE_DISK(stored_sid, dir_sid), element_sid)) {
+            index = i;
             break;
         }
     }
 
-    if (index == 0) {
-        free(name_offsets);
+    if (index == count) {
         free(buf);
-        free(ids);
         return -1;
     }
 
-    index--;
+    uint32_t old_table_size = sizeof(uint32_t) + count * sizeof(uint32_t) * 2;
+    uint32_t names_size = size - old_table_size;
+    uint32_t removed_name_offset;
+    mem_copy(&removed_name_offset,
+            buf + sizeof(uint32_t) + index * sizeof(uint32_t) * 2 + sizeof(uint32_t),
+            sizeof(uint32_t));
 
-    for (uint32_t i = index; i < count - 1; i++) {
-        void *addr = buf + sizeof(uint32_t) + i * sizeof(uint32_t) * 2;
-
-        ids[i] = ids[i + 1];
-        name_offsets[i] = name_offsets[i + 1];
-
-        mem_copy(addr, &ids[i], sizeof(sid_t));
-        mem_copy(addr + sizeof(uint32_t), &name_offsets[i], sizeof(uint32_t));
+    if (removed_name_offset >= names_size) {
+        free(buf);
+        return -1;
     }
 
-    free(name_offsets);
-    free(ids);
+    uint32_t removed_name_length = 0;
+    while (removed_name_offset + removed_name_length < names_size &&
+            buf[old_table_size + removed_name_offset + removed_name_length] != '\0')
+        removed_name_length++;
 
-    // move names
-    int name_offset = sizeof(uint32_t) + count * sizeof(uint32_t) * 2;
-    mem_move(buf + name_offset - sizeof(uint32_t) * 2, buf + name_offset, size - name_offset);
+    if (removed_name_offset + removed_name_length >= names_size) {
+        free(buf);
+        return -1;
+    }
+    removed_name_length++;
 
-    // TODO: remove the name of the removed element
-
-    // update the number of elements
-    count--;
-    mem_copy(buf, &count, sizeof(uint32_t));
-
-    // write the directory
-    if (fs_cnt_write(dir_sid, buf, 0, size - sizeof(uint32_t) * 2)) {
+    uint32_t new_count = count - 1;
+    uint32_t new_table_size = sizeof(uint32_t) + new_count * sizeof(uint32_t) * 2;
+    uint32_t new_size = new_table_size + names_size - removed_name_length;
+    uint8_t *new_buf = calloc(new_size);
+    if (!new_buf) {
         free(buf);
         return -2;
     }
 
+    mem_copy(new_buf, &new_count, sizeof(uint32_t));
+
+    for (uint32_t i = 0, j = 0; i < count; i++) {
+        if (i == index)
+            continue;
+
+        sid_t stored_sid;
+        uint32_t name_offset;
+        mem_copy(&stored_sid, buf + sizeof(uint32_t) + i * sizeof(uint32_t) * 2, sizeof(sid_t));
+        mem_copy(&name_offset,
+                buf + sizeof(uint32_t) + i * sizeof(uint32_t) * 2 + sizeof(uint32_t),
+                sizeof(uint32_t));
+
+        if (name_offset >= names_size ||
+                name_offset == removed_name_offset ||
+                (name_offset > removed_name_offset &&
+                 name_offset - removed_name_offset < removed_name_length)) {
+            free(new_buf);
+            free(buf);
+            return -1;
+        }
+        if (name_offset > removed_name_offset)
+            name_offset -= removed_name_length;
+
+        uint32_t entry_offset = sizeof(uint32_t) + j * sizeof(uint32_t) * 2;
+        mem_copy(new_buf + entry_offset, &stored_sid, sizeof(sid_t));
+        mem_copy(new_buf + entry_offset + sizeof(uint32_t), &name_offset, sizeof(uint32_t));
+        j++;
+    }
+
+    mem_copy(new_buf + new_table_size, buf + old_table_size, removed_name_offset);
+    mem_copy(new_buf + new_table_size + removed_name_offset,
+            buf + old_table_size + removed_name_offset + removed_name_length,
+            names_size - removed_name_offset - removed_name_length);
+
+    if (fs_cnt_set_size(dir_sid, new_size) || fs_cnt_write(dir_sid, new_buf, 0, new_size)) {
+        free(new_buf);
+        free(buf);
+        return -2;
+    }
+
+    free(new_buf);
     free(buf);
     return 0;
 }

@@ -82,8 +82,58 @@ FUNC stp
     debug rbin
 END
 
-// echo format...
-// fsv4 format /dev/ahci0
-// echo mount...
-// fsv4 mount /dev/ahci0 /user test
-// echo ok
+FUNC installdisk
+    IF !(eval !# ~ 1)
+        raise installdisk 'Usage: installdisk <path>'
+        RETURN
+    END
+
+    echo format...
+    fsv4 format !0
+    echo mount...
+    mkdir -p /mount
+    fsv4 mount !0 /mount !(name !0)
+    echo ok
+
+    set mpath '/mount/!(name !0)'
+
+    mkdir -p !mpath/sys
+    mkdir -p /sys/include
+
+    FOR e bin user lib sys/include zada
+        echo copying /!e
+        cp -b 1M -r /!e !mpath/!e
+    END
+
+    mkdir !mpath/tmp
+
+    echo 'installation done \!'
+END
+
+FUNC installuse
+    IF !(eval !# ~ 1)
+        raise installdisk 'Usage: installuse <path>'
+        RETURN
+    END
+
+    mkdir -p /mount
+
+    fsv4 mount !0 /mount !(name !0)
+
+    set mpath '/mount/!(name !0)'
+
+    . !mpath/bin/c/rm.elf -l /bin
+    . !mpath/bin/c/ln.elf !mpath/bin /bin
+
+    . !mpath/bin/c/rm.elf -rf /lib
+    dlg -L !mpath/lib ln !mpath/lib /lib
+
+    FOR e user sys/include zada tmp
+        rm -rf /!e
+        ln !mpath/!e /!e
+    END
+END
+
+
+// installdisk /dev/ahci0
+// installuse /dev/ahci0
