@@ -81,6 +81,7 @@ int fs_cnt_grow_size(uint32_t loca_sid, uint32_t to_grow) {
     // jump to last locator
     do {
         if (interdisk_read(loca_sid, local_data, SECTOR_SIZE)) {
+            sys_fatal("AAA");
             sys_warning("failed to read d%ds%d", SID_DISK(loca_sid), SID_SECTOR(loca_sid));
             return -1;
         }
@@ -92,6 +93,8 @@ int fs_cnt_grow_size(uint32_t loca_sid, uint32_t to_grow) {
         }
 
         loca_sid = SID_RESTORE_DISK(next_sid, loca_sid);
+
+        kprintf_serial("loca_sid = %x\n", loca_sid);
     } while (1);
 
     while (to_grow) {
@@ -131,8 +134,10 @@ int fs_cnt_grow_size(uint32_t loca_sid, uint32_t to_grow) {
                 return -1;
             }
 
+            kprintf_serial("to_grow %x -> %x\n", loca_sid, next_sid);
+
             mem_set(next_data, 0, SECTOR_SIZE);
-            next_data[SECTOR_SIZE / sizeof(uint32_t) - 1] = SID_NULL;
+            // next_data[SECTOR_SIZE / sizeof(uint32_t) - 1] = SID_NULL;
 
             if (interdisk_write(next_sid, next_data, SECTOR_SIZE)) {
                 fs_sector_note_free(next_sid, 1);
@@ -176,8 +181,8 @@ int fs_cnt_set_size(sid_t sid, uint32_t size) {
 
     loca_sid = SID_RESTORE_DISK(loca_sid, sid);
 
-    uint32_t old_count = (sector_data[1] / SECTOR_SIZE) + (sector_data[1] % SECTOR_SIZE ? 1 : 0);
-    uint32_t new_count = size / SECTOR_SIZE + (size != 0);
+    uint32_t old_count = sector_data[1] / SECTOR_SIZE + (sector_data[1] % SECTOR_SIZE != 0);
+    uint32_t new_count = size / SECTOR_SIZE + (size % SECTOR_SIZE != 0);
 
     if (old_count < new_count) {
         // grow cnt

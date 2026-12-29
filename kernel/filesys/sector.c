@@ -76,7 +76,7 @@ static int fs_sector_find_unused(int disk, uint32_t count, sid_t *ret) {
             for (uint32_t bit = 0; bit < 8; bit++) {
                 uint32_t current_sector = (bitmap_byte + byte) * 8 + bit;
                 if (current_sector >= sector_count)
-                    break;
+                    return 0;
 
                 if ((buffer[byte] >> bit) & 1) {
                     found_count = 0;

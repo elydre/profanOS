@@ -51,7 +51,7 @@ int interdisk_register_disk(int disk, int afft_id) {
 int interdisk_write(sid_t sid, void *data, uint32_t size) {
     int afft = g_disk_to_afft[SID_DISK(sid)];
     if (afft == -1) {
-        sys_error("Disk %d not registered (sector %d)", SID_DISK(sid), SID_SECTOR(sid));
+        sys_warning("Disk %d not registered (sector %d)", SID_DISK(sid), SID_SECTOR(sid));
         return 1;
     }
 
@@ -61,7 +61,7 @@ int interdisk_write(sid_t sid, void *data, uint32_t size) {
 int interdisk_read(sid_t sid, void *buffer, uint32_t size) {
     int afft = g_disk_to_afft[SID_DISK(sid)];
     if (afft == -1) {
-        sys_error("Disk %d not registered (sector %d)", SID_DISK(sid), SID_SECTOR(sid));
+        sys_warning("Disk %d not registered (sector %d)", SID_DISK(sid), SID_SECTOR(sid));
         return 1;
     }
 
@@ -71,7 +71,7 @@ int interdisk_read(sid_t sid, void *buffer, uint32_t size) {
 int interdisk_write_offset(sid_t sid, void *data, uint32_t size, uint32_t offset) {
     int afft = g_disk_to_afft[SID_DISK(sid)];
     if (afft == -1) {
-        sys_error("Disk %d not registered (sector %d)", SID_DISK(sid), SID_SECTOR(sid));
+        sys_warning("Disk %d not registered (sector %d)", SID_DISK(sid), SID_SECTOR(sid));
         return 1;
     }
 
@@ -81,7 +81,7 @@ int interdisk_write_offset(sid_t sid, void *data, uint32_t size, uint32_t offset
 int interdisk_read_offset(sid_t sid, void *buffer, uint32_t size, uint32_t offset) {
     int afft = g_disk_to_afft[SID_DISK(sid)];
     if (afft == -1) {
-        sys_error("Disk %d not registered (sector %d)", SID_DISK(sid), SID_SECTOR(sid));
+        sys_warning("Disk %d not registered (sector %d)", SID_DISK(sid), SID_SECTOR(sid));
         return 1;
     }
 
