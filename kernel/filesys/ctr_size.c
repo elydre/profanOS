@@ -80,17 +80,13 @@ int fs_cnt_grow_size(uint32_t loca_sid, uint32_t to_grow) {
 
     // jump to last locator
     do {
-        if (interdisk_read(loca_sid, local_data, SECTOR_SIZE)) {
-            sys_fatal("AAA");
-            sys_warning("failed to read d%ds%d", SID_DISK(loca_sid), SID_SECTOR(loca_sid));
+        if (interdisk_read(loca_sid, local_data, SECTOR_SIZE))
             return -1;
-        }
 
         uint32_t next_sid = local_data[SECTOR_SIZE / sizeof(uint32_t) - 1];
 
-        if (SID_IS_NULL(next_sid)) {
+        if (SID_IS_NULL(next_sid))
             break;
-        }
 
         loca_sid = SID_RESTORE_DISK(next_sid, loca_sid);
 

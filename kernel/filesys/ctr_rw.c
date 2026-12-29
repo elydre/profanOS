@@ -19,6 +19,9 @@
 
 static int fs_cnt_rw(sid_t head_sid, void *buf, uint32_t offset, uint32_t size, int is_read) {
     sid_t loca_sid;
+    uint32_t remaining = size;
+    uint32_t buffer_offset = 0;
+    uint32_t core_offset = offset;
 
     // check if sector is cnt header
     if (interdisk_read(head_sid, sector_data, SECTOR_SIZE) || sector_data[0] != SF_HEAD) {
@@ -27,7 +30,7 @@ static int fs_cnt_rw(sid_t head_sid, void *buf, uint32_t offset, uint32_t size, 
     }
 
     // check if offset+size is valid
-    if (offset + size > sector_data[1]) {
+    if (offset > sector_data[1] || size > sector_data[1] - offset) {
         sys_warning("cannot %s beyond cnt size", is_read ? "read" : "write");
         return 1;
     }
@@ -42,9 +45,7 @@ static int fs_cnt_rw(sid_t head_sid, void *buf, uint32_t offset, uint32_t size, 
 
     loca_sid = SID_RESTORE_DISK(loca_sid, head_sid);
 
-    int index = -offset;
-
-    while (index < (int) size) {
+    while (remaining) {
         // load locator sector
         if (interdisk_read(loca_sid, sector_data, SECTOR_SIZE)) {
             sys_error("failed to read d%ds%d", SID_DISK(loca_sid), SID_SECTOR(loca_sid));
@@ -52,14 +53,15 @@ static int fs_cnt_rw(sid_t head_sid, void *buf, uint32_t offset, uint32_t size, 
         }
 
         for (int i = 0; i < LINKS_IN_LOCA; i++) {
-            if (index >= (int) size)
+            if (!remaining)
                 return 0;
 
             sid_t    core_sid   = sector_data[i * 2];
             uint32_t core_count = sector_data[i * 2 + 1];
+            uint64_t core_size = (uint64_t) core_count * SECTOR_SIZE;
 
-            if (index + (SECTOR_SIZE * core_count) <= 0) {
-                index += SECTOR_SIZE * core_count;
+            if (core_offset >= core_size) {
+                core_offset -= core_size;
                 continue;
             }
 
@@ -70,17 +72,14 @@ static int fs_cnt_rw(sid_t head_sid, void *buf, uint32_t offset, uint32_t size, 
 
             core_sid = SID_RESTORE_DISK(core_sid, loca_sid);
 
-            if (index < 0)
-                index = 0;
-
-            uint32_t rwsize = min(size - index, SECTOR_SIZE * core_count);
+            uint32_t rwsize = min(remaining, (uint32_t) (core_size - core_offset));
 
             // read / write cores
             if (interdisk_rw_offset(
                     core_sid,
-                    buf + index,
+                    buf + buffer_offset,
                     rwsize,
-                    offset,
+                    core_offset,
                     is_read
             )) {
                 sys_error("failed to %s core d%ds%d",
@@ -90,17 +89,16 @@ static int fs_cnt_rw(sid_t head_sid, void *buf, uint32_t offset, uint32_t size, 
                 return 1;
             }
 
-            if (offset)
-                offset = 0;
-
-            index += rwsize;
+            buffer_offset += rwsize;
+            remaining -= rwsize;
+            core_offset = 0;
         }
 
         loca_sid = sector_data[SECTOR_SIZE / sizeof(uint32_t) - 1];
 
         if (!SID_IS_NULL(loca_sid))
             loca_sid = SID_RESTORE_DISK(loca_sid, head_sid);
-        else if (index < (int) size) {
+        else if (remaining) {
             sys_error("INTERNAL ERROR: next locator null before end");
             return 1;
         }

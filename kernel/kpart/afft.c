@@ -95,8 +95,7 @@ int afft_cmd(uint32_t id, uint32_t cmd, void *arg) {
         case AFFTC_EXISTS:
             return 1;
         case AFFTC_GETNAME:
-            str_ncopy(arg, g_afft_funcs[rawid].name ? g_afft_funcs[rawid].name :
-                        "anonymous", AFFT_NAME_MAX - 1);
+            str_ncopy(arg, g_afft_funcs[rawid].name, AFFT_NAME_MAX - 1);
             return 0;
     }
 

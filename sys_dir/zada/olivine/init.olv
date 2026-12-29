@@ -134,6 +134,5 @@ FUNC installuse
     END
 END
 
-
 // installdisk /dev/ahci0
 // installuse /dev/ahci0
