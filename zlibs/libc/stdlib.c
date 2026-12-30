@@ -25,7 +25,7 @@
 
 #define MKTEMP_LETTERS "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
-static uint32_t g_rand_seed = 0;
+static unsigned int g_rand_seed = 0;
 
 static void **g_atexit_funcs = NULL;
 static void *g_entry_exit = NULL;
