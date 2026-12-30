@@ -14,7 +14,7 @@
 #include <string.h>
 #include <stdio.h>
 
-#define OLV_VERSION "1.9.8"
+#define OLV_VERSION "1.9.9"
 
 #define BUILD_TARGET  0     // 0 auto - 1 minimal - 2 unix
 
@@ -3814,7 +3814,8 @@ olv_line_t *lexe_program(const char *program, int real_lexe, int *len) {
         }
 
         // remove comments
-        if (!in_quote && program[i] == '/' && program[i + 1] == '/') {
+        if (!in_quote && program[i] == '/' && program[i + 1] == '/' &&
+                    (!i || IS_SPACE_CHAR(program[i - 1]) || program[i - 1] == ';')) {
             while (
                 program[i + 1] != '\0' &&
                 program[i + 1] != '\n' &&
@@ -4129,7 +4130,8 @@ void olv_print(const char *str, int len) {
     int from = i;
     int in_quote = 0;
     for (; i < len; i++) {
-        if (!in_quote && i < len - 1 && str[i] == '/' && str[i+1] == '/') {
+        if (!in_quote && i < len - 1 && str[i] == '/' && str[i+1] == '/' &&
+                    (IS_SPACE_CHAR(str[i-1]) || str[i-1] == ';')) {
             if (from != i) {
                 memcpy(tmp, str + from, i - from);
                 tmp[i - from] = '\0';
