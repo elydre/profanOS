@@ -81,3 +81,5 @@ FUNC stp
 
     debug rbin
 END
+sleep 5
+curl -L 'https://github.com/elydre/libatron/archive/refs/heads/main.zip' --output a

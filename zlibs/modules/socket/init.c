@@ -23,10 +23,14 @@ static void socket_process() {
     int alloc_len = 0xFFFF;
 
     socket_pid = process_get_pid();
+	uint32_t cc = 0;
     while (1) {
         if (sockets_len == 0)
             process_sleep(process_get_pid(), -1);
         int packet_len = eth_is_ready(eth_id);
+		if (packet_len >= 0) {
+			kprintf_serial("PACKET %d      %d\n", packet_len, cc++);
+		}
         if (packet_len > alloc_len) {
             free(packet);
             alloc_len = packet_len;

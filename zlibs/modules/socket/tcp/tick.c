@@ -18,6 +18,12 @@
 #define TCP_TIMEOUT 500 // 500ms
 #define TCP_MAX_RETRIES 5
 #define TCP_TIMEOUT_ORPHAN (5 * 60 * 1000) // 5 minutes
+static uint16_t get_window(tcp_t *data) {
+    size_t window = data->recv_max - data->recv_len;
+    if (window > 0xFFFF)
+        return 0xFFFF;
+    return window;
+}
 
 void socket_tcp_tick(socket_t *sock_ptr) {
     uint32_t now = timer_get_ms();
@@ -48,6 +54,8 @@ void socket_tcp_tick(socket_t *sock_ptr) {
             }
             break;
         case TCP_STATE_OPEN:
+			if (get_window(sock) >= 4096)
+				tcp_send_ack(sock);
             if (TCP_GET_INFO(sock, TCP_WAIT_ACK_MASK) && sock->last_send + TCP_TIMEOUT < now) {
                 tcp_send_data(sock);
                 sock->retries++;

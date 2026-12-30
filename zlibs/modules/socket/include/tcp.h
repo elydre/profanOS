@@ -17,7 +17,7 @@
 
 #define SOCKET_TCP (AF_INET | (SOCK_STREAM << 8) | (IPPROTO_TCP << 16))
 
-#define TCP_DEFAULT_BUFFER 0xFFFF
+#define TCP_DEFAULT_BUFFER (0xFFFFff << 2)
 
 #define TCP_STATE_CLOSED   0
 #define TCP_STATE_LISTEN   1
