@@ -41,6 +41,7 @@ int poll(struct pollfd *fds, nfds_t nfds, int timeout) {
         }
         if (timeout == 0)
             break;
+    	syscall_process_sleep(syscall_process_pid(), 5);
     }
 
     return res;
