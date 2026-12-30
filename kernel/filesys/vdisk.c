@@ -15,9 +15,9 @@
 #include <system.h>
 
 typedef struct {
-    uint8_t *data;
     uint32_t size;
     uint32_t display_id;
+    uint8_t *parts[VDISK_MAX_SIZE / VDISK_STEPS];
 } vdisk_t;
 
 vdisk_t *g_vdisks[AFFT_MAX];
@@ -25,26 +25,26 @@ vdisk_t *g_vdisks[AFFT_MAX];
 // internal functions
 
 static int vdisk_extend(vdisk_t *vdisk, uint32_t newsize) {
-    uint8_t *newdata;
+    // align the new size to the next multiple of VDISK_STEPS
+    newsize = (newsize + VDISK_STEPS - 1) & ~(VDISK_STEPS - 1);
 
-    if (newsize == vdisk->size)
+    if (newsize <= vdisk->size)
         return 0;
 
-    if (newsize == 0) {
-        free(vdisk->data);
-        vdisk->data = NULL;
-        vdisk->size = 0;
-        return 0;
-    }
+    if (newsize > VDISK_MAX_SIZE)
+        return 1;
 
-    newdata = realloc(vdisk->data, newsize);
-    if (!newdata)
-        return -1;
+    uint32_t to_alloc = newsize - vdisk->size;
 
-    if (newsize > vdisk->size)
-        mem_set(newdata + vdisk->size, 0, newsize - vdisk->size);
+    kprintf_serial("[vdisk_extend] extending vdisk %d from %d to %d bytes\n", vdisk->display_id, vdisk->size, newsize);
 
-    vdisk->data = newdata;
+    void *newdata = malloc(to_alloc);
+    if (newdata == NULL)
+        return 1;
+
+    for (uint32_t i = 0; i < to_alloc / VDISK_STEPS; i++)
+        vdisk->parts[(vdisk->size / VDISK_STEPS) + i] = newdata + i * VDISK_STEPS;
+
     vdisk->size = newsize;
 
     return 0;
@@ -58,13 +58,22 @@ static int vdisk_write(uint32_t afft_id, void *data, uint32_t offset, uint32_t s
 
     vdisk_t *vdisk = g_vdisks[afft_id];
 
-    if (offset + size > vdisk->size) {
+    if (offset + size > vdisk->size)
         return -1;
-    }
 
     // kprintf("\e[90mvdisk_write: afft_id=%d, offset=%d, size=%d\e[0m\n", afft_id, offset, size);
 
-    mem_copy(vdisk->data + offset, data, size);
+    for (uint32_t i = 0; i < size; i++) {
+        uint32_t part_index = (offset + i) / VDISK_STEPS;
+        uint32_t part_offset = (offset + i) % VDISK_STEPS;
+
+        if (vdisk->parts[part_index] == 0) {
+            sys_error("vdisk_write: unallocated part at index %d", part_index);
+            return -1;
+        }
+
+        vdisk->parts[part_index][part_offset] = ((uint8_t *) data)[i];
+    }
 
     return 0;
 }
@@ -77,18 +86,22 @@ static int vdisk_read(uint32_t afft_id, void *buffer, uint32_t offset, uint32_t 
 
     vdisk_t *vdisk = g_vdisks[afft_id];
 
-    uint32_t read_size = size;
-
     if (offset + size > vdisk->size)
-        read_size = vdisk->size > offset ? vdisk->size - offset : 0;
+        return -1;
 
     // kprintf_serial("\e[90mvdisk_read: afft_id=%d, offset=%d, size=%d\e[0m\n", afft_id, offset, size);
 
-    if (read_size > 0)
-        mem_copy(buffer, vdisk->data + offset, read_size);
+    for (uint32_t i = 0; i < size; i++) {
+        uint32_t part_index = (offset + i) / VDISK_STEPS;
+        uint32_t part_offset = (offset + i) % VDISK_STEPS;
 
-    if (read_size < size)
-        mem_set(buffer + read_size, 0, size - read_size);
+        if (vdisk->parts[part_index] == 0) {
+            sys_error("vdisk_read: unallocated part at index %d", part_index);
+            return -1;
+        }
+
+        ((uint8_t *) buffer)[i] = vdisk->parts[part_index][part_offset];
+    }
 
     return 0;
 }
@@ -119,8 +132,24 @@ static void format_name(char name[16], uint32_t id) {
 
 // public functions
 
+int vdisk_add_to_dev(uint32_t afft_id) {
+    char display_name[16];
+
+    if (afft_id >= AFFT_MAX || g_vdisks[afft_id] == NULL)
+        return 1;
+
+    format_name(display_name, g_vdisks[afft_id]->display_id);
+
+    return SID_IS_NULL(kfu_afft_create("/dev", display_name, afft_id));
+}
+
 int vdisk_create(void *mem, uint32_t size) { // returns a afft id
     static uint32_t vdisk_counter = 0;
+
+    if (size % VDISK_STEPS != 0 || size > VDISK_MAX_SIZE) {
+        sys_warning("vdisk_create: invalid size %d, must be multiple of %d and <= %d", size, VDISK_STEPS, VDISK_MAX_SIZE);
+        return -1;
+    }
 
     char display_name[16];
     format_name(display_name, vdisk_counter);
@@ -139,27 +168,19 @@ int vdisk_create(void *mem, uint32_t size) { // returns a afft id
     vdisk_t *vdisk = malloc(sizeof(vdisk_t));
     vdisk->display_id = vdisk_counter++;
 
+    for (uint32_t i = 0; i < VDISK_MAX_SIZE / VDISK_STEPS; i++)
+        vdisk->parts[i] = NULL;
+
     if (mem != NULL) {
-        vdisk->data = mem;
+        for (uint32_t i = 0; i < size / VDISK_STEPS; i++)
+            vdisk->parts[i] = mem + i * VDISK_STEPS;
         vdisk->size = size;
     } else {
-        vdisk->data = NULL;
         vdisk->size = 0;
     }
 
     g_vdisks[afft_id] = vdisk;
     return afft_id;
-}
-
-int vdisk_add_to_dev(uint32_t afft_id) {
-    char display_name[16];
-
-    if (afft_id >= AFFT_MAX || g_vdisks[afft_id] == NULL)
-        return 1;
-
-    format_name(display_name, g_vdisks[afft_id]->display_id);
-
-    return SID_IS_NULL(kfu_afft_create("/dev", display_name, afft_id));
 }
 
 void vdisk_destroy(uint32_t afft_id) {
@@ -179,7 +200,11 @@ void vdisk_destroy(uint32_t afft_id) {
 
     afft_unregister(afft_id);
 
-    free(disk->data);
+    for (uint32_t i = 0; i < disk->size / VDISK_STEPS; i++) {
+        if (disk->parts[i] != NULL)
+            free(disk->parts[i]);
+    }
+
     free(disk);
 }
 

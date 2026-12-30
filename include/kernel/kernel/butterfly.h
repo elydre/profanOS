@@ -50,8 +50,6 @@ extern uint32_t sector_data[SECTOR_SIZE / sizeof(uint32_t)];
 
 ///////////////////// VDISK
 
-#define DISK_EXTEND_SIZE SECTOR_SIZE * 512
-
 int  vdisk_init(void);
 int  vdisk_create(void *mem, uint32_t size);     // returns a afft id
 int  vdisk_add_to_dev(uint32_t afft_id);

@@ -14,11 +14,11 @@
 #include <minilib.h>
 #include <system.h>
 
-uint32_t diskiso_start;
+void *diskiso_start;
 uint32_t diskiso_size;
 
 int diskiso_init(void) {
-    uint32_t mod_end, end_pos, start;
+    uint32_t start;
 
     diskiso_size = 0;
 
@@ -27,27 +27,25 @@ int diskiso_init(void) {
     }
 
     start = *(uint32_t *) g_mboot->mods_addr;
-    diskiso_size = (*(uint32_t *) (g_mboot->mods_addr + 4) - start) / 256;
+    diskiso_size = (*(uint32_t *) (g_mboot->mods_addr + sizeof(uint32_t)) - start);
 
-    diskiso_start = MEM_BASE_ADDR + PARTS_COUNT * sizeof(allocated_part_t) + 1;
+    diskiso_start = (void *) (MEM_BASE_ADDR + PARTS_COUNT * sizeof(allocated_part_t) + 1);
 
-    mod_end = start + diskiso_size * 256;
-    end_pos = diskiso_start + diskiso_size * 256;
+    // copy the module to the new position
+    mem_move(diskiso_start, (void *) start, diskiso_size);
 
-    // copy the module to the new position starting from the end
-    for (uint32_t i = 0; i <= diskiso_size * 256; i++) {
-        *((uint8_t *) (end_pos - i)) = *((uint8_t *) (mod_end - i));
-    }
+    // align the size to the next multiple of VDISK_STEPS
+    diskiso_size = (diskiso_size + VDISK_STEPS - 1) & ~(VDISK_STEPS - 1);
 
     return 0;
 }
 
 uint32_t diskiso_get_size(void) {
-    return diskiso_size * 256;
+    return diskiso_size;
 }
 
 void *diskiso_get_start(void) {
-    return (void *) diskiso_start;
+    return diskiso_start;
 }
 
 void diskiso_fini(void) {

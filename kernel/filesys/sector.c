@@ -106,7 +106,6 @@ static int fs_sector_find_unused(int disk, uint32_t count, sid_t *ret) {
 
 int fs_sector_get_unused(int disk, uint32_t count, sid_t *ret) {
     uint32_t disk_size;
-    uint32_t required_size;
 
     if (fs_sector_find_unused(disk, count, ret))
         return count;
@@ -114,17 +113,13 @@ int fs_sector_get_unused(int disk, uint32_t count, sid_t *ret) {
     if (interdisk_get_size(disk, &disk_size))
         return 0;
 
-    if (count > (uint32_t) -1 / SECTOR_SIZE ||
-            DISK_EXTEND_SIZE > (uint32_t) -1 - disk_size ||
-            count * SECTOR_SIZE > (uint32_t) -1 -
-                disk_size - DISK_EXTEND_SIZE)
+    if (interdisk_set_size(disk, disk_size + (count + 1024) * SECTOR_SIZE))
         return 0;
 
-    required_size = disk_size + DISK_EXTEND_SIZE + count * SECTOR_SIZE;
-    if (interdisk_set_size(disk, required_size))
+    if (interdisk_get_size(disk, &disk_size)) // get the new size after resizing
         return 0;
 
-    if (fs_sector_apply_size(disk, required_size))
+    if (fs_sector_apply_size(disk, disk_size))
         return 0;
 
     if (fs_sector_find_unused(disk, count, ret))
@@ -192,8 +187,8 @@ int fs_sector_apply_size(int disk, uint32_t size) {
         }
     }
 
-    if (interdisk_set_size(disk, size))
-        goto error;
+    // if (interdisk_set_size(disk, size))
+    //     goto error;
 
     new_sector_count = size / SECTOR_SIZE;
     new_bitmap_sectors = (new_sector_count + 4095) / 4096;

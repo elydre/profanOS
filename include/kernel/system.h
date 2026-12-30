@@ -23,6 +23,9 @@
 #define RUN_DEF_PATH    "/bin/x/rosemary.elf"
 #define RUN_DEF_NAME    "rosemary"
 
+#define VDISK_STEPS     0x80000     // 512kB
+#define VDISK_MAX_SIZE  0x80000000  // 2GB
+
 #define RATE_TIMER_TICK 1000        // cpu ticks per second
 #define SCHEDULER_EVRY  10          // ticks between scheduler runs
 
